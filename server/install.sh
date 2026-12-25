@@ -95,9 +95,12 @@ sed "s|%h|$HOME|g" "$ROOT/config/wechat-remote-upload.service.example" \
 sed "s|%h|$HOME|g" "$ROOT/config/wechat-remote-file-forward.service.example" \
     > "$HOME/.config/systemd/user/wechat-remote-file-forward.service"
 systemctl --user daemon-reload
-systemctl --user enable --now wechat-remote.service
-systemctl --user enable --now wechat-remote-upload.service
-systemctl --user enable --now wechat-remote-file-forward.service
+# 默认不加入开机自启、不自动启动；需要时设 ENABLE_AUTOSTART=1 重跑本脚本
+if [ "${ENABLE_AUTOSTART:-0}" = "1" ]; then
+  systemctl --user enable --now wechat-remote.service
+  systemctl --user enable --now wechat-remote-upload.service
+  systemctl --user enable --now wechat-remote-file-forward.service
+fi
 
 echo "==> 4/6 给 Xpra 与 HTML5 客户端打补丁（幂等）"
 XPRA_PY="$("${XPRA_PYTHON:-/opt/python38/bin}/python3.8" -c 'import xpra.net.http.http_handler as m; print(m.__file__)' 2>/dev/null || true)"
@@ -237,10 +240,14 @@ for name in ('connect.html', 'index.html'):
         print('  已规范化下载链接：', p)
 PY
 
-echo "==> 6/6 重启服务"
-systemctl --user restart wechat-remote.service
-sleep 2
-systemctl --user --no-pager status wechat-remote.service | head -12 || true
+echo "==> 6/6 服务状态"
+if [ "${ENABLE_AUTOSTART:-0}" = "1" ]; then
+  systemctl --user restart wechat-remote.service
+  sleep 2
+  systemctl --user --no-pager status wechat-remote.service | head -12 || true
+else
+  echo "  默认不自启、不启动；手动启动：systemctl --user start wechat-remote.service wechat-remote-upload.service wechat-remote-file-forward.service"
+fi
 PASS="$(cat "$CFG/password")"
 echo ""
 echo "完成！浏览器打开：https://$FIRST_HOST:$PORT/?password=$PASS"

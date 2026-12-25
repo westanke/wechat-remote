@@ -127,16 +127,16 @@ git clone https://gitee.com/westanke/wechat-remote.git && cd wechat-remote
 # 指定要监听的地址（空格分隔，建议只填内网 IP 或 Tailscale IP，勿绑 0.0.0.0）
 cp .env.example .env             # 统一配置：服务端、桌面壳、Android 壳都读这一份
 # 编辑 .env，至少把 BIND_WSS 改为本机实际的内网/Tailscale IP
-bash server/install.sh          # 生成密码/自签证书/守护配置、打补丁、启用 systemd 服务
+bash server/install.sh          # 生成密码/自签证书/守护配置、打补丁（默认不启用自启、不启动服务）
 bash scripts/wechat-url         # 打印可直接发给其他设备的登录链接
 ```
 
 `install.sh` 会做：
 1. 在 `~/.config/wechat-remote/` 生成随机密码、自签证书、`.env` 配置（权限 600）；
-2. 安装 `wechat-xpra.sh` 与 `wechat-remote.service` 并 `enable --now`；
+2. 安装 `wechat-xpra.sh` 与三个 systemd 用户服务单元（**默认不 enable、不启动**；需要自启时设 `ENABLE_AUTOSTART=1` 重跑）；
 3. 给 Xpra 的 `http_handler.py`（下载附件响应头）、HTML5 `Window.js`（居中/隐藏内层标题栏/中文标题）与 `Client.js`（开启键盘捕获、快捷键仲裁）打幂等补丁；
 4. 加 `--html` 参数可顺便把「下载外壳 / 一键拉起」区块注入 Xpra 的 `index.html` / `connect.html`。
-5. 重启服务并打印访问地址。
+5. 打印访问地址与手动启动命令。
 
 常用运维：
 
@@ -144,6 +144,9 @@ bash scripts/wechat-url         # 打印可直接发给其他设备的登录链�
 bash scripts/wechat-url                 # 查看地址（含密码）
 bash scripts/wechat-passwd              # 随机换密码，旧链接立即失效
 bash scripts/wechat-passwd 'MyNewPass'  # 指定新密码
+# 手动启动 / 停止（默认不随机启动）
+systemctl --user start wechat-remote.service wechat-remote-upload.service wechat-remote-file-forward.service
+systemctl --user stop wechat-remote.service wechat-remote-upload.service wechat-remote-file-forward.service
 systemctl --user status wechat-remote   # 查看服务状态
 journalctl --user -u wechat-remote -f   # 跟踪日志
 ```
@@ -200,7 +203,7 @@ Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslErro
    - 统一走微信「发送文件」对话框：用 `Ctrl+L` 输入目录再输入文件名选中 → 点「发送」。图片会被微信自动识别为图片消息，其他文件为文件卡片；**不依赖 X11 剪贴板图片粘贴**，既兼容更多微信版本，也减少触发微信安全风控。
 3. 发送成功后删除 `UPLOAD_DIR` 里的临时文件；`UPLOAD_KEEP=1` 时归档到 `UPLOAD_SENT_DIR`。
 
-上传桥由 `install.sh` 作为独立 systemd 用户服务 `wechat-remote-upload.service` 安装并开机自启。`.env` 中相关配置：
+上传桥由 `install.sh` 作为独立 systemd 用户服务 `wechat-remote-upload.service` 安装（默认不自启，随 `wechat-remote.service` 手动启动，或设 `ENABLE_AUTOSTART=1` 启用自启）。`.env` 中相关配置：
 
 | 变量 | 含义 |
 |---|---|
