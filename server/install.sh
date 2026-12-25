@@ -115,10 +115,28 @@ if [ -f "$WWW/js/Client.js" ]; then
     echo "  Client.js 已打补丁（键盘捕获 + 快捷键仲裁）"
   elif patch --dry-run -p1 "$WWW/js/Client.js" < "$ROOT/server/patches/Client.js.patch" >/dev/null 2>&1; then
     patch -p1 "$WWW/js/Client.js" < "$ROOT/server/patches/Client.js.patch" && echo "  已补丁 Client.js（键盘捕获 + 快捷键仲裁）"
-    find "$WWW" -type f \( -name '*.gz' -o -name '*.br' \) -delete
   else
     echo "  [警告] Client.js 版本与补丁不匹配，请手工对照 server/patches/Client.js.patch"
   fi
+  # 本地输入法（IME）补丁：独立脚本，在 Client.js 之后加载，避免与上游客户端补丁冲突
+  install -m 644 "$ROOT/server/patches/ime-client.js" "$WWW/js/ime-client.js"
+  python3 - "$WWW" <<'PY'
+import pathlib, sys
+www = pathlib.Path(sys.argv[1])
+tag = '<script type="text/javascript" src="js/ime-client.js"></script>'
+for name in ('index.html', 'connect.html'):
+    p = www / name
+    if not p.exists():
+        continue
+    s = p.read_text()
+    if tag in s:
+        continue
+    anchor = '<script type="text/javascript" src="js/Client.js"></script>'
+    if anchor in s:
+        p.write_text(s.replace(anchor, anchor + '\n    ' + tag, 1))
+        print('  已注入本地输入法补丁：', p)
+PY
+  find "$WWW" -type f \( -name '*.gz' -o -name '*.br' \) -delete
 fi
 
 echo "==> 5/6 安装客户端下载区（如需自定义页面）"

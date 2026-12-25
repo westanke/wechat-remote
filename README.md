@@ -226,6 +226,7 @@ Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslErro
   - 隐藏 HTML5 客户端内层标题栏（`topoffset = 0`），只保留微信自带标题栏；
   - 页面标题固定「微信」。
 - `server/patches/Client.js.patch`：Xpra 5.0.9 的 HTML5 客户端默认 `capture_keyboard = false`（键盘完全不转发），补丁开启键盘捕获并加入快捷键仲裁（详见下节）。
+- `server/patches/ime-client.js`：本地输入法（IME）支持脚本，包装 `XpraClient.prototype.do_init_keyboard`，独立加载、不改上游源码（详见下节）。
 
 打补丁用 `patch -p1 <file>`；若 Xpra / HTML5 客户端版本不同导致 hunk 不匹配，按补丁内容手工合并即可。
 
@@ -243,6 +244,19 @@ Xpra 5.0.9 上游 HTML5 客户端把 `capture_keyboard` 写死为 `false`，键�
 - **Android 平板壳**：`MainActivity.dispatchKeyEvent()` 在原生层用同一张禁用表拦截硬件键盘组合，其余交给 WebView 转发；桌面 `--app=` 壳由页面补丁统一处理。
 - **剪贴板例外**：`Ctrl+C/X/V`、`Shift+Insert` 仍允许浏览器默认行为，以维持本机↔远端剪贴板同步。
 - 若浏览器进程级保留键（如 Chrome 的 `Ctrl+W` 关闭 `--app=` 窗口）在个别版本上仍被系统抢走，属浏览器自身行为，页面无法覆盖；此时改用 Android 壳或普通浏览器标签页即可。
+
+---
+
+## 本地输入法（中文 / 日文 / 韩文等 IME）
+
+Xpra 5.0.9 的 HTML5 客户端只把 `keydown`/`keyup` 转成 `key-action` 包发给服务端，不处理 `composition` 事件，直接按本地输入法打字时 `keyCode=229` 会被丢弃，中文无法进入远端微信。
+
+`server/patches/ime-client.js` 由 `install.sh` 自动装到 `$WWW/js/ime-client.js` 并在 `js/Client.js` 之后引入：
+
+- 页面内放一个透明 `textarea` 常驻承接本地 IME（Windows 微软拼音/搜狗、UOS fcitx、Android Gboard/搜狗均可）；
+- 英文、回车、删除、方向键及快捷键照常转发给 Xpra；组合中的按键只交给本地输入法组字，不发给远端；
+- 组合结束得到中文后，经 Xpra 已有的加密 WSS 剪贴板通道（`clipboard-token`）推送到服务端 `:101` 的 `CLIPBOARD`，再模拟 `Ctrl+V` 让微信粘贴；不新增端口、不改动 Xpra 源码；
+- 桌面壳与 Android 壳加载的都是同一套服务端页面，因此**无需重新构建客户端外壳**，重跑 `bash server/install.sh --html` 并在客户端强制刷新（Ctrl+F5）即可生效。
 
 ---
 
