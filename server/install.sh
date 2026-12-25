@@ -55,17 +55,31 @@ WECHAT_BIN="${WECHAT_BIN:-/usr/bin/wechat}"
 WINDOW_NAME="${WINDOW_NAME:-^微信$}"
 WINDOW_X="${WINDOW_X:-532}"
 WINDOW_Y="${WINDOW_Y:-153}"
+UPLOAD_DIR="$UPLOAD_DIR"
+UPLOAD_SENT_DIR="$UPLOAD_SENT_DIR"
+UPLOAD_KEEP="$UPLOAD_KEEP"
+UPLOAD_POLL_MS="$UPLOAD_POLL_MS"
+WECHAT_INPUT_X="$WECHAT_INPUT_X"
+WECHAT_INPUT_Y="$WECHAT_INPUT_Y"
+WECHAT_FILE_BTN_X="$WECHAT_FILE_BTN_X"
+WECHAT_FILE_BTN_Y="$WECHAT_FILE_BTN_Y"
+WECHAT_SEND_BTN_X="$WECHAT_SEND_BTN_X"
+WECHAT_SEND_BTN_Y="$WECHAT_SEND_BTN_Y"
 EOF
 chmod 600 "$CFG/wechat-remote.env"
 echo "  已从 $WR_ENV_FILE 同步守护配置：$CFG/wechat-remote.env"
 
 echo "==> 3/6 安装守护脚本与 systemd 用户服务"
 install -m 755 "$ROOT/server/wechat-xpra.sh" "$CFG/wechat-xpra.sh"
+install -m 755 "$ROOT/server/wechat-upload-bridge.py" "$CFG/wechat-upload-bridge.py"
 mkdir -p "$HOME/.config/systemd/user"
 sed "s|%h/.config/wechat-remote/wechat-xpra.sh|$CFG/wechat-xpra.sh|" \
     "$ROOT/config/wechat-remote.service.example" > "$HOME/.config/systemd/user/wechat-remote.service"
+sed "s|%h|$HOME|g" "$ROOT/config/wechat-remote-upload.service.example" \
+    > "$HOME/.config/systemd/user/wechat-remote-upload.service"
 systemctl --user daemon-reload
 systemctl --user enable --now wechat-remote.service
+systemctl --user enable --now wechat-remote-upload.service
 
 echo "==> 4/6 给 Xpra 与 HTML5 客户端打补丁（幂等）"
 XPRA_PY="$("${XPRA_PYTHON:-/opt/python38/bin}/python3" -c 'import xpra.net.http.http_handler as m; print(m.__file__)' 2>/dev/null || true)"
@@ -98,15 +112,20 @@ if [ "${1:-}" = "--html" ] || [ "${INJECT_HTML:-0}" = "1" ]; then
   python3 - "$ROOT" "$WWW" <<'PY'
 import pathlib, sys
 root, www = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-frag = (root/'server/html/shell-download.fragment.html').read_text()
-for name in ('index.html', 'connect.html'):
+shells = (root/'server/html/shell-download.fragment.html').read_text()
+upload = (root/'server/html/upload-button.fragment.html').read_text()
+for name in ('connect.html', 'index.html'):
     p = www/name
     if not p.exists():
         continue
     s = p.read_text()
-    if 'wechatremote://open' not in s and '</body>' in s:
-        s = s.replace('</body>', frag + '\n</body>')
-        p.write_text(s)
+    add = ''
+    if 'wechatremote://open' not in s:
+        add += shells
+    if 'wechat-local-upload-btn' not in s:
+        add += upload
+    if add and '</body>' in s:
+        p.write_text(s.replace('</body>', add + '\n</body>'))
         print('  已注入', p)
 PY
 fi

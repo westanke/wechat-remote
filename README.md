@@ -21,14 +21,18 @@ wechat-remote/
 ├── .env.example                       # 统一配置演示（服务端 + 桌面壳 + Android 壳共用一份）
 ├── config/
 │   ├── env.sh                         # 统一配置加载器
-│   └── wechat-remote.service.example  # systemd 用户服务模板
+│   ├── wechat-remote.service.example  # systemd 用户服务模板
+│   └── wechat-remote-upload.service.example # 上传桥 systemd 服务模板
 ├── server/
 │   ├── install.sh                     # 安装/升级服务端（幂等）
 │   ├── wechat-xpra.sh                 # 核心守护：启动 Xpra + 微信窗口保活/唤醒/重绘修复
+│   ├── wechat-upload-bridge.py        # 本机文件/图片上传桥（方案 B+C）
 │   ├── patches/
 │   │   ├── http_handler.py.patch      # Xpra /download/ 强制 attachment，避免浏览器直接打开 exe/deb
 │   │   └── Window.js.patch            # HTML5 窗口居中、隐藏内层标题栏、弹窗偏移、中文标题
-│   └── html/shell-download.fragment.html
+│   └── html/
+│       ├── shell-download.fragment.html # 下载外壳 / 一键拉起区块
+│       └── upload-button.fragment.html  # 「发本机文件/图片」悬浮按钮
 ├── scripts/
 │   ├── generate-cert.sh               # 生成自签 TLS 证书
 │   ├── wechat-url                     # 打印带密码的访问地址
@@ -166,6 +170,30 @@ Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslErro
 把 `private/dist/` 里的产物拷到 `~/.local/share/xpra-www/download/`，即可从登录页直接下载。
 
 ---
+
+## 发本机图片 / 文件（方案 B+C）
+
+远端通过微信聊天窗口发图/发文件时，默认弹的是**服务端**的文件选择框。开启上传桥后，可以做到「点远端按钮 → 选**本机**图片或文件 → 直接发到微信」，服务端只做中转，不新开端口、不新开证书、不碰微信网络流量：
+
+1. 远端网页/壳里点右下角「📎 发本机文件/图片」按钮（或直接把本机文件拖入远程窗口、在页面 `Ctrl+V` 粘贴本机截图），文件经 Xpra 现有 WSS 加密+密码通道上传到服务端 `UPLOAD_DIR`（默认 `~/Downloads`）。
+2. `wechat-upload-bridge.py` 轮询该目录，等文件写完（有启动水位线，不会把历史文件误发）：
+   - 统一走微信「发送文件」对话框：用 `Ctrl+L` 输入目录再输入文件名选中 → 点「发送」。图片会被微信自动识别为图片消息，其他文件为文件卡片；**不依赖 X11 剪贴板图片粘贴**，既兼容更多微信版本，也减少触发微信安全风控。
+3. 发送成功后删除 `UPLOAD_DIR` 里的临时文件；`UPLOAD_KEEP=1` 时归档到 `UPLOAD_SENT_DIR`。
+
+上传桥由 `install.sh` 作为独立 systemd 用户服务 `wechat-remote-upload.service` 安装并开机自启。`.env` 中相关配置：
+
+| 变量 | 含义 |
+|---|---|
+| `UPLOAD_DIR` | Xpra 上传落点，默认 `~/Downloads` |
+| `UPLOAD_SENT_DIR` / `UPLOAD_KEEP` | 归档目录 / 是否保留已发文件（默认 0=删除） |
+| `UPLOAD_POLL_MS` | 轮询间隔毫秒，默认 500 |
+| `WECHAT_INPUT_X/Y` | 微信输入框点击坐标（相对微信窗口左上角） |
+| `WECHAT_FILE_BTN_X/Y` | 微信工具栏「文件夹」按钮坐标 |
+| `WECHAT_SEND_BTN_X/Y` | 微信「发送」按钮坐标 |
+
+> 坐标按 852×810 微信 Linux 窗口实测（500,700 / 420,777 / 804,777）；桥通过 `xdotool getwindowgeometry` 自动取窗口绝对位置，窗口被移动也不影响。若微信版本或窗口大小不同，按实际位置改 `.env` 后 `systemctl --user restart wechat-remote-upload` 即可。Android 13 壳已实现 `onShowFileChooser`，可直接在平板上选相册/文件。
+>
+> **安全提示**：短时间高频自动点击/粘贴可能触发微信「Linux 微信已被锁定」风控，按提示在手机微信上点「解锁」即可恢复；建议把 `UPLOAD_POLL_MS` 保持默认 500ms 以上，不要并发批量刷消息。
 
 ## 补丁说明
 

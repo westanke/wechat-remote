@@ -1,0 +1,27 @@
+<!-- 微信远程共享：发本机文件/图片按钮（install.sh --html 注入 </body> 前） -->
+<div id="wechat-local-upload-btn" style="position:fixed;right:12px;bottom:56px;z-index:9999;display:none">
+  <button type="button" title="选择本机图片或文件，直接发送到微信"
+    style="padding:8px 12px;border:1px solid #34a853;border-radius:18px;background:#e8f5e9;color:#1b5e20;font:600 13px/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.18)">
+    📎 发本机文件/图片
+  </button>
+</div>
+<script>
+(function(){
+  function init(){
+    var btn = document.getElementById('wechat-local-upload-btn');
+    if (!btn) return;
+    var inp = document.getElementById('upload');
+    if (!inp) return;
+    btn.style.display = 'block';
+    btn.querySelector('button').addEventListener('click', function(){
+      inp.value = '';
+      inp.click();
+    });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(init, 300); });
+  } else {
+    setTimeout(init, 300);
+  }
+})();
+</script>

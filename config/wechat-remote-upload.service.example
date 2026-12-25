@@ -1,0 +1,12 @@
+[Unit]
+Description=WeChat remote local file/image upload bridge
+After=network.target wechat-remote.service
+
+[Service]
+Type=simple
+ExecStart=%h/.config/wechat-remote/wechat-upload-bridge.py --env %h/.config/wechat-remote/wechat-remote.env
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
