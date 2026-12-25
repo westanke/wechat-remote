@@ -122,6 +122,17 @@ if [ -f "$WWW/js/Client.js" ]; then
 fi
 
 echo "==> 5/6 安装客户端下载区（如需自定义页面）"
+# 同步最新构建的外壳到 Xpra 下载目录，保证登录页链接拿到的就是 private/dist 里的版本
+for f in WeChatRemote-win-x64.exe WeChatRemote-win-arm64.exe \
+         wechat-remote_1.0.3_amd64.deb wechat-remote_1.0.3_arm64.deb \
+         WeChatRemote-android13.apk; do
+  if [ -f "$ROOT/private/dist/$f" ]; then
+    cmp -s "$ROOT/private/dist/$f" "$WWW/download/$f" || {
+      install -m 644 "$ROOT/private/dist/$f" "$WWW/download/$f"
+      echo "  已同步外壳：$f"
+    }
+  fi
+done
 if [ "${1:-}" = "--html" ] || [ "${INJECT_HTML:-0}" = "1" ]; then
   python3 - "$ROOT" "$WWW" <<'PY'
 import pathlib, sys
