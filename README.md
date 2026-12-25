@@ -12,6 +12,23 @@
 
 ---
 
+## 开源仓库
+
+| 平台 | 地址 |
+|---|---|
+| GitHub | <https://github.com/westanke/wechat-remote> |
+| Gitee（镜像，国内访问更快） | <https://gitee.com/westanke/wechat-remote> |
+
+```bash
+git clone https://gitee.com/westanke/wechat-remote.git
+# 或
+git clone https://github.com/westanke/wechat-remote.git
+```
+
+> **本仓库只发布源码，不发布预编译外壳二进制**：外壳在构建时会把「你自己的服务器地址 + 密码」注入二进制（`-ldflags -X main.privURL=...`），预编译包会连同地址和密码一起流出去。使用者请按下面「客户端使用 → 方式 B」自行构建一次，或直接用「方式 A：浏览器」零安装访问。
+
+---
+
 ## 目录结构
 
 ```
@@ -102,7 +119,7 @@ python3.8 -m venv /opt/python38
 ## 服务端安装
 
 ```bash
-git clone <你的仓库地址> && cd wechat-remote
+git clone https://gitee.com/westanke/wechat-remote.git && cd wechat-remote
 
 # 指定要监听的地址（空格分隔，建议只填内网 IP 或 Tailscale IP，勿绑 0.0.0.0）
 cp .env.example .env             # 统一配置：服务端、桌面壳、Android 壳都读这一份
