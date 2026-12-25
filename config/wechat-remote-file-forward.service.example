@@ -1,0 +1,12 @@
+[Unit]
+Description=Forward new WeChat files to local browser via Xpra native file transfer
+After=network.target wechat-remote.service
+
+[Service]
+Type=simple
+ExecStart=%h/.config/wechat-remote/wechat-file-forward.py --env %h/.config/wechat-remote/wechat-remote.env
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

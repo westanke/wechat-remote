@@ -4,12 +4,13 @@
  *       完全没有 composition 事件处理（keyCode=229 直接 return），因此本地
  *       fcitx / 微软拼音 / Android IME 的中文组合输入无法到达 :101 上的微信。
  *
- * 做法：包一层 XpraClient.prototype.do_init_keyboard，往页面放一个透明 textarea
- *       常驻承接本地 IME 组合：
- *       - 非组合按键原样转发给 Xpra 键盘处理器（英文、回车、删除、微信快捷键照常）
+ * 做法：包一层 XpraClient.prototype.do_init_keyboard，在页面放一个视觉上透明、
+ *       但对浏览器可见的 textarea 常驻承接本地 IME 组合：
+ *       - 英文、回车、删除、方向键、微信快捷键照常转发给 Xpra 键盘处理器
  *       - 组合中的按键不发给远端，交给本地输入法组字
  *       - compositionend 得到中文后，经 Xpra 剪贴板通道 clipboard-token 推送到 :101
  *         的 CLIPBOARD，再模拟 Ctrl+V 让微信粘贴
+ *       - 用 focusin/blur 守护保持 textarea 焦点，避免点击画布后输入法失效
  *       - 不新增端口、不改动 Xpra 源码，随 HTML5 客户端一起分发
  */
 (function () {
@@ -34,17 +35,26 @@
     ta.setAttribute("autocapitalize", "off");
     ta.setAttribute("spellcheck", "false");
     ta.setAttribute("aria-label", "微信远程中文输入");
-    // 放在微信输入框附近，使本地输入法候选框就近弹出；不拦截鼠标点击
-    ta.style.cssText = "position:fixed;left:56%;top:82%;width:180px;height:24px;" +
-      "opacity:0.01;border:0;padding:0;margin:0;resize:none;pointer-events:none;z-index:9997;";
+    // 不用 opacity:0：部分 WebView 对近零透明的输入框不激活 IME 候选窗。
+    // 改为文字/背景/光标全透明但几何可见，并放在微信输入框附近使候选窗就近弹出。
+    ta.style.cssText = "position:fixed;left:58%;top:82%;width:200px;height:28px;" +
+      "color:transparent;background:transparent;caret-color:transparent;" +
+      "border:0;outline:0;padding:0;margin:0;resize:none;pointer-events:none;" +
+      "font-size:16px;z-index:9997;";
     document.body.appendChild(ta);
 
     var composing = false;
     var lastCommit = 0;
 
+    function isShellField(el) {
+      return el && (el.tagName === "INPUT" || el.tagName === "PASSWORD" ||
+        el.tagName === "SELECT" || el.getAttribute("contenteditable") === "true" ||
+        el === ta);
+    }
+
     function commit(text) {
       text = (text || "").replace(/\r/g, "");
-      if (!text || !client.connected) return;
+      if (!text || !client.connected || !client.clipboard_enabled) return;
       lastCommit = performance.now();
       try {
         client.send_clipboard_token(Utilities.StringToUint8(text));
@@ -54,7 +64,7 @@
       var wid = client.focused_wid;
       if (!wid || typeof PACKET_TYPES === "undefined") return;
       // 等剪贴板 token 到达服务端并成为 :101 的 CLIPBOARD owner 后再发 Ctrl+V
-      var delay = (typeof CLIPBOARD_EVENT_DELAY !== "undefined" ? CLIPBOARD_EVENT_DELAY : 100) + 80;
+      var delay = (typeof CLIPBOARD_EVENT_DELAY !== "undefined" ? CLIPBOARD_EVENT_DELAY : 100) + 100;
       function key(keyname, keycode, pressed, mods) {
         return [PACKET_TYPES.key_action, wid, keyname, pressed, mods, keycode, keyname, keycode, 0];
       }
@@ -65,6 +75,7 @@
         key("Control_L", 37, false, [])
       ];
       setTimeout(function () {
+        if (!client.connected || client.focused_wid !== wid) return;
         for (var i = 0; i < keys.length; i++) client.send(keys[i]);
       }, delay);
     }
@@ -80,13 +91,15 @@
       if (composing) return;
       var text = ta.value;
       ta.value = "";
-      // 浏览器原生粘贴由 Xpra 的 paste 监听负责，避免重复提交
-      if (text && performance.now() - lastCommit > 50 && !window.__wechat_ime_pasting) commit(text);
+      // 纯 ASCII 已由 keydown 走 Xpra 原生转发；这里只提交非 ASCII 文本
+      // （直接粘贴中文、手写、语音、部分 Android IME 不走 compositionend 的情况）
+      if (text && /[^\x00-\x7F]/.test(text) &&
+          performance.now() - lastCommit > 50 && !window.__wechat_ime_pasting) commit(text);
     });
 
     document.addEventListener("paste", function () {
       window.__wechat_ime_pasting = true;
-      setTimeout(function () { window.__wechat_ime_pasting = false; }, 80);
+      setTimeout(function () { window.__wechat_ime_pasting = false; }, 120);
     }, true);
 
     function isDisabled(e) {
@@ -95,10 +108,12 @@
       var c = e.ctrlKey || e.metaKey;
       if (e.metaKey) return true;
       if (c && e.altKey) return true;
-      if (c && ["w", "n", "t", "q", "r", "p", "s", "u", "j", "l", "o", "0", "-", "=", "+", "[", "]"].indexOf(k) >= 0) return true;
-      if (c && e.shiftKey && ["i", "j", "c", "b", "n", "t", "p", "s", "m", "delete"].indexOf(k) >= 0) return true;
-      if (["F5", "F11", "F12"].indexOf(code) >= 0) return true;
-      if (e.altKey && ["ArrowLeft", "ArrowRight", "Tab", "F4"].indexOf(code) >= 0) return true;
+      if (c && ["w","n","t","q","r","p","s","u","j","l","o","0","-","=","+","[","]"].indexOf(k) >= 0) return true;
+      // Ctrl+V 交给 Xpra 原生 paste 监听（把本地剪贴板同步到远端），避免双重粘贴
+      if (c && !e.altKey && k === "v") return true;
+      if (c && e.shiftKey && ["i","j","c","b","n","t","p","s","m","delete"].indexOf(k) >= 0) return true;
+      if (["F5","F11","F12"].indexOf(code) >= 0) return true;
+      if (e.altKey && ["ArrowLeft","ArrowRight","Tab","F4"].indexOf(code) >= 0) return true;
       return false;
     }
 
@@ -111,6 +126,7 @@
         return;
       }
       if (isDisabled(e)) {
+        if (e.ctrlKey && !e.metaKey && (e.key || "").toLowerCase() === "v") return;
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
@@ -124,14 +140,23 @@
     document.addEventListener("keyup", guard, true);
 
     function focusIME() {
+      if (!client.connected) return;
       var a = document.activeElement;
-      if (a && (a.tagName === "INPUT" || a.tagName === "PASSWORD")) return;
+      if (a && isShellField(a) && a !== ta) return;
       try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); }
     }
     document.addEventListener("pointerdown", function (e) {
       if (e.target && e.target.closest && e.target.closest("input, button, a, select")) return;
+      setTimeout(focusIME, 30);
+    }, true);
+    document.addEventListener("focusin", function (e) {
+      if (isShellField(e.target)) return;
       setTimeout(focusIME, 0);
     }, true);
+    ta.addEventListener("blur", function (e) {
+      if (isShellField(e.relatedTarget)) return;
+      setTimeout(focusIME, 0);
+    });
     var timer = setInterval(function () {
       if (!client.connected) return;
       clearInterval(timer);

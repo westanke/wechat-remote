@@ -40,10 +40,12 @@ wechat-remote/
 │   ├── env.sh                         # 统一配置加载器
 │   ├── wechat-remote.service.example  # systemd 用户服务模板
 │   └── wechat-remote-upload.service.example # 上传桥 systemd 服务模板
+│   └── wechat-remote-file-forward.service.example # 微信文件自动推送服务模板
 ├── server/
 │   ├── install.sh                     # 安装/升级服务端（幂等）
 │   ├── wechat-xpra.sh                 # 核心守护：启动 Xpra + 微信窗口保活/唤醒/重绘修复
 │   ├── wechat-upload-bridge.py        # 本机文件/图片上传桥（方案 B+C）
+│   ├── wechat-file-forward.py         # 微信收到的文件经 Xpra 原生 file-transfer 推到本机
 │   ├── patches/
 │   │   ├── http_handler.py.patch      # Xpra /download/ 强制 attachment，避免浏览器直接打开 exe/deb
 │   │   └── Window.js.patch            # HTML5 窗口居中、隐藏内层标题栏、弹窗偏移、中文标题
@@ -218,6 +220,19 @@ Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslErro
 >
 > **安全提示**：短时间高频自动点击/粘贴可能触发微信「Linux 微信已被锁定」风控，按提示在手机微信上点「解锁」即可恢复；建议把 `UPLOAD_POLL_MS` 保持默认 500ms 以上，不要并发批量刷消息。
 
+## 把微信收到的文件保存到当前主机（原生 file-transfer）
+
+不需要自建静态下载目录、软链或收件箱页面。Xpra 协议自带双向文件传输（`file-send` / `file-request`，64KB 分块 + sha256 校验），HTML5 客户端 `Client.js` 的 `save_file()` 会把收到的文件按**原中文文件名**直接保存到当前浏览器的下载目录。
+
+`server/wechat-file-forward.py` 由 `install.sh` 安装为独立 systemd 用户服务 `wechat-remote-file-forward.service`：
+
+- 监听 `WECHAT_FILES_DIR`（自动探测 `/media/wangke/OFFICE/Chat/xwechat_files`，否则 `~/Documents/xwechat_files`）下的 `*/msg/file/` 与 `*/msg/video/`；
+- 首次启动只登记已有文件为基线（不灌历史），此后新收到的文件写完 2 秒后调用 `xpra control :101 send-file <绝对路径>` 推送；
+- 客户端尚未连接时留在待发队列，连上后自动补发；超过 200MB 的文件跳过；
+- 文件全程走加密 WSS 通道，不新增端口、不暴露静态目录，客户端浏览器按原文件名保存。
+
+手动补发历史文件：`~/.config/wechat-remote/wechat-file-forward.py --send-all`；推送单个文件：`--send <路径>`。
+
 ## 补丁说明
 
 - `server/patches/http_handler.py.patch`：Xpra 默认的 `/download/` 有时返回内联类型，浏览器会直接打开 exe/deb；补丁强制 `Content-type: application/octet-stream` + `Content-Disposition: attachment; filename="..."`。
@@ -254,6 +269,7 @@ Xpra 5.0.9 的 HTML5 客户端只把 `keydown`/`keyup` 转成 `key-action` 包�
 `server/patches/ime-client.js` 由 `install.sh` 自动装到 `$WWW/js/ime-client.js` 并在 `js/Client.js` 之后引入：
 
 - 页面内放一个透明 `textarea` 常驻承接本地 IME（Windows 微软拼音/搜狗、UOS fcitx、Android Gboard/搜狗均可）；
+- 该 `textarea` 对浏览器可见（文字/背景/光标透明而非 `opacity:0`，避免部分 WebView 不激活 IME），并用 `focusin/blur` 守护焦点，点击微信画布后仍保持输入焦点；
 - 英文、回车、删除、方向键及快捷键照常转发给 Xpra；组合中的按键只交给本地输入法组字，不发给远端；
 - 组合结束得到中文后，经 Xpra 已有的加密 WSS 剪贴板通道（`clipboard-token`）推送到服务端 `:101` 的 `CLIPBOARD`，再模拟 `Ctrl+V` 让微信粘贴；不新增端口、不改动 Xpra 源码；
 - 桌面壳与 Android 壳加载的都是同一套服务端页面，因此**无需重新构建客户端外壳**，重跑 `bash server/install.sh --html` 并在客户端强制刷新（Ctrl+F5）即可生效。

@@ -41,6 +41,12 @@ fi
 # 由仓库根 .env 生成守护进程专用的自包含配置（绝对路径，与 checkout 位置解耦）
 DAEMON="$HOME/.config/wechat-remote"
 mkdir -p "$DAEMON"
+WECHAT_FILES_DIR="${WECHAT_FILES_DIR:-}"
+if [ -z "$WECHAT_FILES_DIR" ] && [ -d "/media/wangke/OFFICE/Chat/xwechat_files" ]; then
+  WECHAT_FILES_DIR="/media/wangke/OFFICE/Chat/xwechat_files"
+elif [ -z "$WECHAT_FILES_DIR" ]; then
+  WECHAT_FILES_DIR="$HOME/Documents/xwechat_files"
+fi
 cat > "$DAEMON/wechat-remote.env" <<EOF
 # 由 $WR_ENV_FILE 自动生成；修改请改仓库根 .env 后重跑 install.sh
 CFG_DIR="$CFG"
@@ -69,6 +75,7 @@ WECHAT_SEND_BTN_X="$WECHAT_SEND_BTN_X"
 WECHAT_SEND_BTN_Y="$WECHAT_SEND_BTN_Y"
 WECHAT_FILE_TRANSFER_X="${WECHAT_FILE_TRANSFER_X:-}"
 WECHAT_FILE_TRANSFER_Y="${WECHAT_FILE_TRANSFER_Y:-}"
+WECHAT_FILES_DIR="${WECHAT_FILES_DIR:-}"
 EOF
 chmod 600 "$DAEMON/wechat-remote.env"
 echo "  已从 $WR_ENV_FILE 同步守护配置：$DAEMON/wechat-remote.env"
@@ -77,29 +84,43 @@ echo "==> 3/6 安装守护脚本与 systemd 用户服务"
 install -m 755 "$ROOT/server/wechat-xpra.sh" "$DAEMON/wechat-xpra.sh"
 install -m 755 "$ROOT/server/wechat-xpra-child.sh" "$DAEMON/wechat-xpra-child.sh"
 install -m 755 "$ROOT/server/wechat-upload-bridge.py" "$DAEMON/wechat-upload-bridge.py"
+install -m 755 "$ROOT/server/wechat-file-forward.py" "$DAEMON/wechat-file-forward.py"
 mkdir -p "$HOME/.config/systemd/user"
 cp "$ROOT/config/wechat-remote.service.example" "$HOME/.config/systemd/user/wechat-remote.service"
 sed "s|%h|$HOME|g" "$ROOT/config/wechat-remote-upload.service.example" \
     > "$HOME/.config/systemd/user/wechat-remote-upload.service"
+sed "s|%h|$HOME|g" "$ROOT/config/wechat-remote-file-forward.service.example" \
+    > "$HOME/.config/systemd/user/wechat-remote-file-forward.service"
 systemctl --user daemon-reload
 systemctl --user enable --now wechat-remote.service
 systemctl --user enable --now wechat-remote-upload.service
+systemctl --user enable --now wechat-remote-file-forward.service
 
 echo "==> 4/6 给 Xpra 与 HTML5 客户端打补丁（幂等）"
-XPRA_PY="$("${XPRA_PYTHON:-/opt/python38/bin}/python3" -c 'import xpra.net.http.http_handler as m; print(m.__file__)' 2>/dev/null || true)"
+XPRA_PY="$("${XPRA_PYTHON:-/opt/python38/bin}/python3.8" -c 'import xpra.net.http.http_handler as m; print(m.__file__)' 2>/dev/null || true)"
 if [ -n "$XPRA_PY" ] && grep -q 'Content-Disposition' "$XPRA_PY"; then
-  echo "  http_handler.py 已打补丁"
+  echo "  http_handler.py 已打补丁（外壳下载）"
 else
-  # 定位 Xpra 安装目录（可能为 /opt/python38/lib/python3.8/site-packages/xpra 等）
-  for site in $(python3 -c 'import site; print(" ".join(site.getsitepackages()))' 2>/dev/null) \
-              /opt/python38/lib/python3.8/site-packages; do
-    f="$site/xpra/net/http/http_handler.py"
-    if [ -f "$f" ]; then
-      patch --dry-run -p1 "$f" < "$ROOT/server/patches/http_handler.py.patch" >/dev/null 2>&1 && \
-        patch -p1 "$f" < "$ROOT/server/patches/http_handler.py.patch" && echo "  已补丁 $f"
-      break
+  f="$XPRA_PY"
+  if [ -z "$f" ] || [ ! -f "$f" ]; then
+    # 兜底：扫描可能的 site-packages 目录
+    for site in $(python3 -c 'import site; print(" ".join(site.getsitepackages()))' 2>/dev/null) \
+                /opt/python38/lib/python3.8/site-packages; do
+      if [ -f "$site/xpra/net/http/http_handler.py" ]; then
+        f="$site/xpra/net/http/http_handler.py"
+        break
+      fi
+    done
+  fi
+  if [ -n "${f:-}" ] && [ -f "$f" ]; then
+    if grep -q 'Content-Disposition' "$f"; then
+      echo "  http_handler.py 已打补丁（$f）"
+    elif patch --dry-run -p1 "$f" < "$ROOT/server/patches/http_handler.py.patch" >/dev/null 2>&1; then
+      patch -p1 "$f" < "$ROOT/server/patches/http_handler.py.patch" && echo "  已补丁 $f"
     fi
-  done
+  else
+    echo "  [警告] 未找到 Xpra 的 http_handler.py"
+  fi
 fi
 if [ -f "$WWW/js/Window.js" ]; then
   if grep -q '_wechat_center' "$WWW/js/Window.js"; then
@@ -138,6 +159,26 @@ for name in ('index.html', 'connect.html'):
 PY
   find "$WWW" -type f \( -name '*.gz' -o -name '*.br' \) -delete
 fi
+# 清理旧版收件箱按钮与损坏的嵌套 HTML 注释
+python3 - "$ROOT" "$WWW" "$DAEMON" <<'PY'
+import pathlib, sys
+www = pathlib.Path(sys.argv[2])
+import re
+for name in ('connect.html', 'index.html', 'wechat-files.html'):
+    p = www/name
+    if not p.exists():
+        continue
+    s = orig = p.read_text()
+    # 修复旧注入把新注释插进 <!-- ... --> 中间导致的坏注释
+    s = re.sub(r'<!-- 微信远程共享：发本机文件/图片按钮（install\.sh --html 注入.*?</body> 前） -->',
+               '<!-- 微信远程共享：发本机文件/图片按钮（install.sh --html 注入 </body> 前） -->',
+               s, flags=re.S)
+    # 移除所有旧收件箱按钮块
+    s = re.sub(r'<div id="wechat-inbox-btn".*?</script>\s*', '', s, flags=re.S)
+    if s != orig:
+        p.write_text(s)
+        print('  已清理旧收件箱按钮：', p)
+PY
 
 echo "==> 5/6 安装客户端下载区（如需自定义页面）"
 # 同步最新构建的外壳到 Xpra 下载目录，保证登录页链接拿到的就是 private/dist 里的版本
@@ -167,6 +208,8 @@ for name in ('connect.html', 'index.html'):
         add += shells
     if 'wechat-local-upload-btn' not in s:
         add += upload
+    if add and '<!-- 微信远程共享：发本机文件/图片按钮（install.sh --html 注入 </body> 前） -->' not in s:
+        add = '<!-- 微信远程共享：发本机文件/图片按钮（install.sh --html 注入 </body> 前） -->\n' + add
     if add and '</body>' in s:
         p.write_text(s.replace('</body>', add + '\n</body>'))
         print('  已注入', p)
