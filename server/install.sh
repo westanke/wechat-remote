@@ -154,6 +154,24 @@ for name in ('connect.html', 'index.html'):
         print('  已注入', p)
 PY
 fi
+# 登录页/连接页的下载链接统一为根路径 + 不带 download 属性：
+# 相对路径 + <a download> 在部分浏览器（自签证书下）会报「请检查互联网连接状况」；
+# 服务端已下发 Content-Disposition: attachment，直接导航即可正常下载。
+python3 - "$WWW" <<'PY'
+import pathlib, re, sys
+www = pathlib.Path(sys.argv[1])
+for name in ('connect.html', 'index.html'):
+    p = www/name
+    if not p.exists():
+        continue
+    s = orig = p.read_text()
+    s = re.sub(r'(href=")download/([^"]+)"\s+download>', r'\1/download/\2">', s)
+    s = s.replace('href="download/', 'href="/download/')
+    s = s.replace("copyLink('download/", "copyLink('/download/")
+    if s != orig:
+        p.write_text(s)
+        print('  已规范化下载链接：', p)
+PY
 
 echo "==> 6/6 重启服务"
 systemctl --user restart wechat-remote.service
