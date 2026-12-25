@@ -18,8 +18,9 @@
 wechat-remote/
 ├── README.md                          # 本文档
 ├── .gitignore                         # 排除 private/ 及所有涉密/编译产物
+├── .env.example                       # 统一配置演示（服务端 + 桌面壳 + Android 壳共用一份）
 ├── config/
-│   ├── wechat-remote.env.example      # 服务端配置模板（监听 IP、端口、微信路径等）
+│   ├── env.sh                         # 统一配置加载器
 │   └── wechat-remote.service.example  # systemd 用户服务模板
 ├── server/
 │   ├── install.sh                     # 安装/升级服务端（幂等）
@@ -100,8 +101,9 @@ python3.8 -m venv /opt/python38
 git clone <你的仓库地址> && cd wechat-remote
 
 # 指定要监听的地址（空格分隔，建议只填内网 IP 或 Tailscale IP，勿绑 0.0.0.0）
-export BIND_WSS="100.64.x.x:10000 192.168.x.x:10000"
-bash server/install.sh          # 生成密码/自签证书/配置、打补丁、启用 systemd 服务
+cp .env.example .env             # 统一配置：服务端、桌面壳、Android 壳都读这一份
+# 编辑 .env，至少把 BIND_WSS 改为本机实际的内网/Tailscale IP
+bash server/install.sh          # 生成密码/自签证书/守护配置、打补丁、启用 systemd 服务
 bash scripts/wechat-url         # 打印可直接发给其他设备的登录链接
 ```
 
@@ -122,7 +124,7 @@ systemctl --user status wechat-remote   # 查看服务状态
 journalctl --user -u wechat-remote -f   # 跟踪日志
 ```
 
-配置文件 `~/.config/wechat-remote/wechat-remote.env` 关键项（模板见 `config/wechat-remote.env.example`）：
+所有配置集中在仓库根目录 `.env`（演示见 `.env.example`，含注释与四段分区：公共路径与凭据 / 服务端 / 客户端外壳构建 / 本机独立窗口）。`install.sh` 会把 `.env` 同步成守护进程专用的 `~/.config/wechat-remote/wechat-remote.env`（绝对路径，与仓库位置解耦）；改完 `.env` 重跑 `install.sh` 即可生效。关键项：
 
 | 变量 | 含义 |
 |---|---|
@@ -158,7 +160,7 @@ bash shells/desktop/build.sh
 bash shells/android/build.sh
 ```
 
-构建时可用 `WECHAT_REMOTE_ENV` 指向另一份配置，或 `WECHAT_REMOTE_URL` / `WECHAT_REMOTE_LAN_URL` 直接指定地址。
+外壳构建直接读取仓库根目录 `.env` 里的 `PASSWORD_FILE`、`BIND_WSS`、`WECHAT_REMOTE_URL`、`VERSION`、`OUT_DIR`、`GO_BIN`、`ANDROID_HOME`、`ANDROID_KEYSTORE` 等；也可设 `WECHAT_REMOTE_ENV` 指向另一份配置，或临时用 `WECHAT_REMOTE_URL` / `WECHAT_REMOTE_LAN_URL` 覆盖地址。
 Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslError`），并注册 `wechatremote://`；按返回键是 `moveTaskToBack(true)`，保持 WSS 不断线。
 
 把 `private/dist/` 里的产物拷到 `~/.local/share/xpra-www/download/`，即可从登录页直接下载。

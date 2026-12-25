@@ -4,12 +4,11 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$(cd "$(dirname "$0")" && pwd)"
-OUT="${OUT:-$ROOT/private/dist}"
-GO="${GO:-/opt/go/bin/go}"
-[ -x "$GO" ] || GO="$(command -v go)"
-ENV_FILE="${WECHAT_REMOTE_ENV:-$HOME/.config/wechat-remote/wechat-remote.env}"
-. "$ENV_FILE" 2>/dev/null || true
-CFG_DIR="${CFG_DIR:-$HOME/.config/wechat-remote}"
+. "$ROOT/config/env.sh"
+OUT="${OUT:-$OUT_DIR}"
+GO="${GO:-${GO_BIN:-}}"
+[ -x "$GO" ] || GO="$(command -v go || true)"
+[ -x "$GO" ] || { echo "未找到 go，请安装 Go 1.21+ 或在 .env 中设置 GO_BIN"; exit 1; }
 
 PASS="$(cat "${PASSWORD_FILE:-$CFG_DIR/password}" 2>/dev/null || true)"
 [ -z "$PASS" ] && { echo "请先配置密码文件 ${PASSWORD_FILE:-$CFG_DIR/password}"; exit 1; }

@@ -4,17 +4,17 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$(cd "$(dirname "$0")" && pwd)"
-OUT="${OUT:-$ROOT/private/dist}"
+. "$ROOT/config/env.sh"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 BT="${ANDROID_BUILD_TOOLS:-$SDK/build-tools/33.0.3}"
 JAR="$SDK/platforms/android-33/android.jar"
-JAVA_BIN="${JAVA_HOME:-/media/wangke/OFFICE/workspace/tools/jdk17}/bin"
 [ -f "$JAR" ] || { echo "缺少 $JAR，请先 sdkmanager platforms;android-33 build-tools;33.0.3"; exit 1; }
-[ -f "$JAVA_BIN/javac" ] || JAVA_BIN="$(dirname "$(readlink -f "$(command -v javac)")")"
-
-ENV_FILE="${WECHAT_REMOTE_ENV:-$HOME/.config/wechat-remote/wechat-remote.env}"
-. "$ENV_FILE" 2>/dev/null || true
-CFG_DIR="${CFG_DIR:-$HOME/.config/wechat-remote}"
+OUT="${OUT:-$OUT_DIR}"
+if [ -n "${JAVA_HOME:-}" ]; then
+  JAVA_BIN="$JAVA_HOME/bin"
+else
+  JAVA_BIN="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")/bin"
+fi
 PASS="$(cat "${PASSWORD_FILE:-$CFG_DIR/password}" 2>/dev/null || true)"
 [ -z "$PASS" ] && { echo "请先配置密码文件"; exit 1; }
 ENC="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$PASS")"
@@ -26,7 +26,7 @@ LAN_URL="${WECHAT_REMOTE_LAN_URL:-https://$LAN_HOST/?password=$ENC}"
 PRIV_H="${PRIV_URL#*://}"; PRIV_H="${PRIV_H%%/*}"; PRIV_H="${PRIV_H%:*}"
 LAN_H="${LAN_URL#*://}"; LAN_H="${LAN_H%%/*}"; LAN_H="${LAN_H%:*}"
 
-KS="${ANDROID_KEYSTORE:-$ROOT/private/android-release.jks}"
+KS="${ANDROID_KEYSTORE:-$WR_ROOT/private/android-release.jks}"
 if [ ! -f "$KS" ]; then
   mkdir -p "$(dirname "$KS")"
   "$JAVA_BIN/keytool" -genkeypair -keystore "$KS" -storepass "${KS_PASS:-changeit}" \
@@ -43,7 +43,11 @@ sed -e "s|__PRIV_URL__|$PRIV_URL|g" -e "s|__LAN_URL__|$LAN_URL|g" \
 
 cd "$SRC"
 "$BT/aapt2" compile --dir res -o build/compiled.flata
-"$BT/aapt2" link -o build/base.apk -I "$JAR" --manifest AndroidManifest.xml \
+VC="$(python3 -c 'import sys; print(int("".join(c for c in sys.argv[1] if c.isdigit()) or "1"))' "$VERSION")"
+sed -e "s|android:versionCode=\"[0-9]*\"|android:versionCode=\"$VC\"|" \
+    -e "s|android:versionName=\"[^\"]*\"|android:versionName=\"$VERSION\"|" \
+    AndroidManifest.xml > build/gen/AndroidManifest.xml
+"$BT/aapt2" link -o build/base.apk -I "$JAR" --manifest build/gen/AndroidManifest.xml \
   --min-sdk-version 24 --target-sdk-version 33 --auto-add-overlay build/compiled.flata
 "$JAVA_BIN/javac" -source 8 -target 8 -Xlint:-options -cp "$JAR" \
   -d build/classes build/gen/src/com/wechatremote/shell/MainActivity.java

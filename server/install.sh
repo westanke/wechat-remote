@@ -4,10 +4,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CFG="$HOME/.config/wechat-remote"
-WWW="${WWW_DIR:-$HOME/.local/share/xpra-www}"
-BIND_WSS="${BIND_WSS:-127.0.0.1:10000}"
-PORT="${PORT:-10000}"
+. "$ROOT/config/env.sh"
+CFG="$CFG_DIR"
+WWW="$WWW_DIR"
 FIRST_ADDR="${BIND_WSS%% *}"
 FIRST_HOST="${FIRST_ADDR%:*}"
 [ -z "$FIRST_HOST" ] && FIRST_HOST="127.0.0.1"
@@ -24,7 +23,7 @@ if [ ! -x "${XPRA_BIN:-$HOME/.local/bin/xpra}" ]; then
   echo "  详见 README.md「依赖安装」。"
   exit 1
 fi
-[ -x /usr/bin/wechat ] || echo "  [警告] 未找到 /usr/bin/wechat，请调整 config/wechat-remote.env 中的 WECHAT_BIN"
+[ -x /usr/bin/wechat ] || echo "  [警告] 未找到 /usr/bin/wechat，请调整 .env 中的 WECHAT_BIN"
 
 echo "==> 2/6 准备私有配置（$CFG，不入库）"
 mkdir -p "$CFG" "$WWW/download"
@@ -39,13 +38,26 @@ if [ ! -f "$CFG/selkies.crt" ] || [ ! -f "$CFG/selkies.key" ]; then
   chmod 600 "$CFG/selkies.key"
   echo "  已生成自签证书"
 fi
-if [ ! -f "$CFG/wechat-remote.env" ]; then
-  sed -e "s|^BIND_WSS=.*|BIND_WSS=\"$BIND_WSS\"|" \
-      -e "s|\$HOME/.config/wechat-remote|$CFG|g" \
-      -e "s|\$HOME/.local/share/xpra-www|$WWW|" \
-      "$ROOT/config/wechat-remote.env.example" > "$CFG/wechat-remote.env"
-  echo "  已写入配置模板：$CFG/wechat-remote.env（按需修改监听地址等）"
-fi
+# 由仓库根 .env 生成守护进程专用的自包含配置（绝对路径，与 checkout 位置解耦）
+cat > "$CFG/wechat-remote.env" <<EOF
+# 由 $WR_ENV_FILE 自动生成；修改请改仓库根 .env 后重跑 install.sh
+CFG_DIR="$CFG"
+WWW_DIR="$WWW"
+PASSWORD_FILE="$CFG/password"
+CERT="$CFG/selkies.crt"
+KEY="$CFG/selkies.key"
+BIND_WSS="$BIND_WSS"
+PORT="$PORT"
+XPRA_BIN="${XPRA_BIN:-$HOME/.local/bin/xpra}"
+XPRA_PYTHON="${XPRA_PYTHON:-/opt/python38/bin}"
+DISPLAY_NUM="${DISPLAY_NUM:-:101}"
+WECHAT_BIN="${WECHAT_BIN:-/usr/bin/wechat}"
+WINDOW_NAME="${WINDOW_NAME:-^微信$}"
+WINDOW_X="${WINDOW_X:-532}"
+WINDOW_Y="${WINDOW_Y:-153}"
+EOF
+chmod 600 "$CFG/wechat-remote.env"
+echo "  已从 $WR_ENV_FILE 同步守护配置：$CFG/wechat-remote.env"
 
 echo "==> 3/6 安装守护脚本与 systemd 用户服务"
 install -m 755 "$ROOT/server/wechat-xpra.sh" "$CFG/wechat-xpra.sh"
@@ -82,7 +94,7 @@ if [ -f "$WWW/js/Window.js" ]; then
 fi
 
 echo "==> 5/6 安装客户端下载区（如需自定义页面）"
-if [ "${1:-}" = "--html" ]; then
+if [ "${1:-}" = "--html" ] || [ "${INJECT_HTML:-0}" = "1" ]; then
   python3 - "$ROOT" "$WWW" <<'PY'
 import pathlib, sys
 root, www = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])

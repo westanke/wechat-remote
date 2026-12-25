@@ -1,7 +1,7 @@
 #!/bin/bash
 # 打印带密码的登录地址（优先 Tailscale/内网地址，可传接口名过滤）
-ENV_FILE="${WECHAT_REMOTE_ENV:-$HOME/.config/wechat-remote/wechat-remote.env}"
-. "$ENV_FILE" 2>/dev/null || true
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/config/env.sh"
 CFG_DIR="${CFG_DIR:-$HOME/.config/wechat-remote}"
 BIND_WSS="${BIND_WSS:-127.0.0.1:10000}"
 PASS="$(cat "${PASSWORD_FILE:-$CFG_DIR/password}" 2>/dev/null || true)"

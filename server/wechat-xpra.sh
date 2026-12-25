@@ -1,10 +1,15 @@
 #!/bin/bash
 # 微信单窗口远程共享守护进程（Xpra 5.0.9 / Python 3.8 + HTML5 客户端）
-# 从 private/wechat-remote.env（或 $CFG_DIR/wechat-remote.env）读取配置。
+# 统一读仓库根 .env；作为已安装守护运行时读 $CFG_DIR/wechat-remote.env。
 set -u
 
-ENV_FILE="${WECHAT_REMOTE_ENV:-$HOME/.config/wechat-remote/wechat-remote.env}"
-[ -f "$ENV_FILE" ] && . "$ENV_FILE"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -f "$ROOT/config/env.sh" ]; then
+  . "$ROOT/config/env.sh"
+else
+  ENV_FILE="${WECHAT_REMOTE_ENV:-$HOME/.config/wechat-remote/wechat-remote.env}"
+  [ -f "$ENV_FILE" ] && . "$ENV_FILE"
+fi
 
 export PATH="${XPRA_PYTHON:-/opt/python38/bin}:$PATH"
 CFG_DIR="${CFG_DIR:-$HOME/.config/wechat-remote}"
