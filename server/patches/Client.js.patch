@@ -1,0 +1,36 @@
+--- a/js/Client.js
++++ b/js/Client.js
+@@ -801,7 +801,32 @@
+     this.altgr_modifier = null;
+     this.altgr_state = false;
+ 
+-    this.capture_keyboard = false;
++    // 微信远程壳：开启键盘捕获，让微信自带快捷键透传到远端（Xpra 5.0.9 默认 false 导致键盘无效）
++    this.capture_keyboard = true;
++    // 微信远程壳：快捷键仲裁。浏览器/系统保留、无法安全透传的组合一律禁用，
++    // 既不触发本地浏览器行为，也不发送半截按键给远端微信。
++    const shell_disabled_key = (e) => {
++      const k = (e.key || "").toLowerCase();
++      const code = e.code || e.key || "";
++      const c = e.ctrlKey || e.metaKey;
++      const a = e.altKey;
++      if (e.metaKey) return true;                       // Win / Cmd 系统键
++      if (c && a) return true;                          // Ctrl+Alt+* 系统/Xpra 保留
++      if (c && ["w","n","t","q","r","p","s","u","j","l","o","0","-","=","+","[","]"].includes(k)) return true;
++      if (c && e.shiftKey && ["i","j","c","b","n","t","p","s","m","delete"].includes(k)) return true;
++      if (["F5","F11","F12"].includes(code)) return true;
++      if (a && ["ArrowLeft","ArrowRight","Tab","F4"].includes(code)) return true;
++      return false;
++    };
++    const shell_key_guard = (e) => {
++      if (!client.connected || !this.capture_keyboard) return;
++      if (shell_disabled_key(e)) {
++        e.stopImmediatePropagation();
++        e.preventDefault();
++      }
++    };
++    document.addEventListener("keydown", shell_key_guard, true);
++    document.addEventListener("keyup", shell_key_guard, true);
+     // assign the key callbacks
+     document.addEventListener("keydown", (e) => {
+ var preview_element = $(WINDOW_PREVIEW_SELECTOR);

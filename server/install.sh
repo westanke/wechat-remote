@@ -106,6 +106,16 @@ if [ -f "$WWW/js/Window.js" ]; then
     echo "  [警告] Window.js 版本与补丁不匹配，请手工对照 server/patches/Window.js.patch"
   fi
 fi
+if [ -f "$WWW/js/Client.js" ]; then
+  if grep -q 'shell_disabled_key' "$WWW/js/Client.js"; then
+    echo "  Client.js 已打补丁（键盘捕获 + 快捷键仲裁）"
+  elif patch --dry-run -p1 "$WWW/js/Client.js" < "$ROOT/server/patches/Client.js.patch" >/dev/null 2>&1; then
+    patch -p1 "$WWW/js/Client.js" < "$ROOT/server/patches/Client.js.patch" && echo "  已补丁 Client.js（键盘捕获 + 快捷键仲裁）"
+    find "$WWW" -type f \( -name '*.gz' -o -name '*.br' \) -delete
+  else
+    echo "  [警告] Client.js 版本与补丁不匹配，请手工对照 server/patches/Client.js.patch"
+  fi
+fi
 
 echo "==> 5/6 安装客户端下载区（如需自定义页面）"
 if [ "${1:-}" = "--html" ] || [ "${INJECT_HTML:-0}" = "1" ]; then

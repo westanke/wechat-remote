@@ -114,7 +114,7 @@ bash scripts/wechat-url         # 打印可直接发给其他设备的登录链�
 `install.sh` 会做：
 1. 在 `~/.config/wechat-remote/` 生成随机密码、自签证书、`.env` 配置（权限 600）；
 2. 安装 `wechat-xpra.sh` 与 `wechat-remote.service` 并 `enable --now`；
-3. 给 Xpra 的 `http_handler.py`（下载附件响应头）和 HTML5 `Window.js`（居中/隐藏内层标题栏/中文标题）打幂等补丁；
+3. 给 Xpra 的 `http_handler.py`（下载附件响应头）、HTML5 `Window.js`（居中/隐藏内层标题栏/中文标题）与 `Client.js`（开启键盘捕获、快捷键仲裁）打幂等补丁；
 4. 加 `--html` 参数可顺便把「下载外壳 / 一键拉起」区块注入 Xpra 的 `index.html` / `connect.html`。
 5. 重启服务并打印访问地址。
 
@@ -202,8 +202,24 @@ Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslErro
   - 主窗口在浏览器视口内自动居中，弹窗（`override_redirect`）跟随同一偏移量；
   - 隐藏 HTML5 客户端内层标题栏（`topoffset = 0`），只保留微信自带标题栏；
   - 页面标题固定「微信」。
+- `server/patches/Client.js.patch`：Xpra 5.0.9 的 HTML5 客户端默认 `capture_keyboard = false`（键盘完全不转发），补丁开启键盘捕获并加入快捷键仲裁（详见下节）。
 
 打补丁用 `patch -p1 <file>`；若 Xpra / HTML5 客户端版本不同导致 hunk 不匹配，按补丁内容手工合并即可。
+
+---
+
+## 快捷键策略（微信自带快捷键：能用就透传，用不了就禁用）
+
+Xpra 5.0.9 上游 HTML5 客户端把 `capture_keyboard` 写死为 `false`，键盘事件不会发给远端微信。本项目通过 `Client.js.patch` 打开键盘捕获，并在**页面捕获阶段**对浏览器/系统保留组合做仲裁，保证「能用的透传，用不了的干脆禁用」：
+
+- **透传给远端微信**（微信自带快捷键均可正常生效）：`Enter`、`Esc`、`Tab`、`Backspace`、方向键、`Ctrl+A/C/Z/Y/X/C/V/F/S`、`Alt+A`（截图）等普通组合与全部文字输入。
+- **禁用（吞掉 keydown/keyup，既不触发本地浏览器行为，也不发送半截按键给微信）**：
+  - `Win`/`Cmd`（meta）单键与组合、`Ctrl+Alt+*`；
+  - `Ctrl+W/N/T/Q/R/P/S/U/J/L/O/0/-/=/+/[/]`、`Ctrl+Shift+I/J/C/B/N/T/P/S/M/Delete`；
+  - `F5`、`F11`、`F12`、`Alt+←/→/Tab/F4`。
+- **Android 平板壳**：`MainActivity.dispatchKeyEvent()` 在原生层用同一张禁用表拦截硬件键盘组合，其余交给 WebView 转发；桌面 `--app=` 壳由页面补丁统一处理。
+- **剪贴板例外**：`Ctrl+C/X/V`、`Shift+Insert` 仍允许浏览器默认行为，以维持本机↔远端剪贴板同步。
+- 若浏览器进程级保留键（如 Chrome 的 `Ctrl+W` 关闭 `--app=` 窗口）在个别版本上仍被系统抢走，属浏览器自身行为，页面无法覆盖；此时改用 Android 壳或普通浏览器标签页即可。
 
 ---
 

@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -159,6 +160,49 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         hideBars();
+    }
+
+    // 快捷键仲裁：浏览器/系统保留、无法透传给远端微信的组合直接吞掉，
+    // 既不触发本地行为，也不发送半截按键；微信自己的组合键交给 WebView 转发。
+    private static boolean isDisabledShortcut(KeyEvent e) {
+        boolean ctrl = e.isCtrlPressed();
+        boolean meta = e.isMetaPressed();
+        boolean alt = e.isAltPressed();
+        boolean shift = e.isShiftPressed();
+        int code = e.getKeyCode();
+        if (meta) return true;                       // Win / Cmd 系统键
+        if (ctrl && alt) return true;                // Ctrl+Alt+* 系统 / Xpra 保留
+        if (ctrl && !shift) {
+            switch (code) {
+                case KeyEvent.KEYCODE_W: case KeyEvent.KEYCODE_N: case KeyEvent.KEYCODE_T:
+                case KeyEvent.KEYCODE_Q: case KeyEvent.KEYCODE_R: case KeyEvent.KEYCODE_P:
+                case KeyEvent.KEYCODE_S: case KeyEvent.KEYCODE_U: case KeyEvent.KEYCODE_J:
+                case KeyEvent.KEYCODE_L: case KeyEvent.KEYCODE_O: case KeyEvent.KEYCODE_0:
+                case KeyEvent.KEYCODE_MINUS: case KeyEvent.KEYCODE_EQUALS:
+                case KeyEvent.KEYCODE_LEFT_BRACKET: case KeyEvent.KEYCODE_RIGHT_BRACKET:
+                    return true;
+            }
+        }
+        if (ctrl && shift) {
+            switch (code) {
+                case KeyEvent.KEYCODE_I: case KeyEvent.KEYCODE_J: case KeyEvent.KEYCODE_C:
+                case KeyEvent.KEYCODE_B: case KeyEvent.KEYCODE_N: case KeyEvent.KEYCODE_T:
+                case KeyEvent.KEYCODE_P: case KeyEvent.KEYCODE_S: case KeyEvent.KEYCODE_M:
+                case KeyEvent.KEYCODE_DEL:
+                    return true;
+            }
+        }
+        if (code == KeyEvent.KEYCODE_F5 || code == KeyEvent.KEYCODE_F11 || code == KeyEvent.KEYCODE_F12) {
+            return true;
+        }
+        return alt && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                || code == KeyEvent.KEYCODE_TAB || code == KeyEvent.KEYCODE_F4);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (isDisabledShortcut(event)) return true;
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
