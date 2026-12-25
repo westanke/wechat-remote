@@ -38,7 +38,7 @@ start_server() {
     args+=(--bind-wss="$b")
   done
   local child="${WECHAT_XPRA_CHILD:-$ROOT/server/wechat-xpra-child.sh}"
-  [ -f "$child" ] || child="$(dirname "$0")/wechat-xpra-child.sh"
+  [ -f "$child" ] || child="$(cd "$(dirname "$0")" && pwd)/wechat-xpra-child.sh"
   export XPRA_DISPLAY="$DISP" WECHAT_BIN="$WECHAT"
   "$XPRA" start "$DISP" \
     --start-child="$child" \
