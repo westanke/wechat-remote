@@ -39,7 +39,9 @@ if [ ! -f "$CFG/selkies.crt" ] || [ ! -f "$CFG/selkies.key" ]; then
   echo "  已生成自签证书"
 fi
 # 由仓库根 .env 生成守护进程专用的自包含配置（绝对路径，与 checkout 位置解耦）
-cat > "$CFG/wechat-remote.env" <<EOF
+DAEMON="$HOME/.config/wechat-remote"
+mkdir -p "$DAEMON"
+cat > "$DAEMON/wechat-remote.env" <<EOF
 # 由 $WR_ENV_FILE 自动生成；修改请改仓库根 .env 后重跑 install.sh
 CFG_DIR="$CFG"
 WWW_DIR="$WWW"
@@ -68,15 +70,15 @@ WECHAT_SEND_BTN_Y="$WECHAT_SEND_BTN_Y"
 WECHAT_FILE_TRANSFER_X="${WECHAT_FILE_TRANSFER_X:-}"
 WECHAT_FILE_TRANSFER_Y="${WECHAT_FILE_TRANSFER_Y:-}"
 EOF
-chmod 600 "$CFG/wechat-remote.env"
-echo "  已从 $WR_ENV_FILE 同步守护配置：$CFG/wechat-remote.env"
+chmod 600 "$DAEMON/wechat-remote.env"
+echo "  已从 $WR_ENV_FILE 同步守护配置：$DAEMON/wechat-remote.env"
 
 echo "==> 3/6 安装守护脚本与 systemd 用户服务"
-install -m 755 "$ROOT/server/wechat-xpra.sh" "$CFG/wechat-xpra.sh"
-install -m 755 "$ROOT/server/wechat-upload-bridge.py" "$CFG/wechat-upload-bridge.py"
+install -m 755 "$ROOT/server/wechat-xpra.sh" "$DAEMON/wechat-xpra.sh"
+install -m 755 "$ROOT/server/wechat-xpra-child.sh" "$DAEMON/wechat-xpra-child.sh"
+install -m 755 "$ROOT/server/wechat-upload-bridge.py" "$DAEMON/wechat-upload-bridge.py"
 mkdir -p "$HOME/.config/systemd/user"
-sed "s|%h/.config/wechat-remote/wechat-xpra.sh|$CFG/wechat-xpra.sh|" \
-    "$ROOT/config/wechat-remote.service.example" > "$HOME/.config/systemd/user/wechat-remote.service"
+cp "$ROOT/config/wechat-remote.service.example" "$HOME/.config/systemd/user/wechat-remote.service"
 sed "s|%h|$HOME|g" "$ROOT/config/wechat-remote-upload.service.example" \
     > "$HOME/.config/systemd/user/wechat-remote-upload.service"
 systemctl --user daemon-reload
