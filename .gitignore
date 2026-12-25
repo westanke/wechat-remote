@@ -25,6 +25,7 @@ build/
 dist/
 *.log
 *.png
+!server/assets/folder-icon.png
 *.ico.bak
 
 # 编辑器/系统

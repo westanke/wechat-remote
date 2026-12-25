@@ -44,7 +44,8 @@ wechat-remote/
 ├── server/
 │   ├── install.sh                     # 安装/升级服务端（幂等）
 │   ├── wechat-xpra.sh                 # 核心守护：启动 Xpra + 微信窗口保活/唤醒/重绘修复
-│   ├── wechat-upload-bridge.py        # 本机文件/图片上传桥（方案 B+C）
+│   ├── wechat-upload-bridge.py        # 本机文件/图片上传桥（模板匹配 + 相对坐标）
+│   ├── assets/folder-icon.png         # 微信工具栏文件夹图标模板
 │   ├── wechat-file-forward.py         # 微信收到的文件经 Xpra 原生 file-transfer 推到本机
 │   ├── patches/
 │   │   ├── http_handler.py.patch      # Xpra /download/ 强制 attachment，避免浏览器直接打开 exe/deb
@@ -58,7 +59,7 @@ wechat-remote/
 │   ├── wechat-passwd                  # 换密码并重启服务
 │   └── wechat-open /                  # 本机独立窗口打开
 ├── shells/
-│   ├── desktop/                       # Go 单文件源码 + Windows/Linux 构建脚本 + 图标
+│   ├── desktop/                       # Go 源码（含 Windows 桌面快捷方式）+ 构建脚本 + 图标
 │   └── android/                       # Android 13 WebView 壳源码（无 Gradle）+ 构建脚本
 └── private/                           # 【不入库】密码、证书、.env、keystore、构建产物
 ```
@@ -170,7 +171,7 @@ journalctl --user -u wechat-remote -f   # 跟踪日志
 外壳本质是用系统 Edge/Chrome `--app=`（或 Android WebView）全屏加载上面那个 URL，因此：
 - 独立任务栏图标，无地址栏、无浏览器工具栏；
 - 内嵌 `wechatremote://` 自定义协议处理，网页点「一键拉起独立微信窗口」即打开独立窗口；
-- Windows 外壳写入 `HKCU\Software\Classes\wechatremote`，Linux 外壳写 `~/.local/share/applications/wechat-remote.desktop`；
+- Windows 外壳首次运行会把自身复制到 `%LOCALAPPDATA%\WeChatRemote\WeChatRemote.exe`、释放图标并在桌面创建「微信远程共享」快捷方式，同时写入 `HKCU\Software\Classes\wechatremote`；Linux 外壳写 `~/.local/share/applications/wechat-remote.desktop`；
 - URL 与密码由构建脚本从私有 `.env` 注入二进制，**源码里不含任何密码或 IP**。
 
 构建：
@@ -206,13 +207,14 @@ Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslErro
 | `UPLOAD_DIR` | Xpra 上传落点，默认 `~/Downloads` |
 | `UPLOAD_SENT_DIR` / `UPLOAD_KEEP` | 归档目录 / 是否保留已发文件（默认 0=删除） |
 | `UPLOAD_POLL_MS` | 轮询间隔毫秒，默认 500 |
-| `WECHAT_INPUT_X/Y` | 微信输入框点击坐标（相对微信窗口左上角） |
+| `WECHAT_COORD_MODE` | `relative`（默认，按窗口宽高比例）或 `absolute`（按像素） |
+| `WECHAT_INPUT_X/Y` | 微信输入框点击坐标（默认相对窗口宽高比例） |
 | `WECHAT_FILE_BTN_X/Y` | 微信工具栏「文件夹」按钮坐标 |
 | `WECHAT_SEND_BTN_X/Y` | 微信「发送」按钮坐标 |
 
 > **前提**：先在远程微信窗口里打开目标聊天（如「文件传输助手」），再点「📎 发本机文件/图片」；上传桥只发往当前打开的聊天，不会替你切换会话（避免会话列表实时变动导致误发到群）。`WECHAT_FILE_TRANSFER_X/Y` 是可选的高级项，默认留空。
 >
-> 坐标按 852×830 微信 Linux 窗口实测（输入框 500,700 / 文件夹按钮 420,800 / 发送按钮 804,800）；桥通过 `xdotool getwindowgeometry` 自动取窗口绝对位置，窗口被移动也不影响。若微信版本或窗口大小不同，按实际位置改 `.env` 后 `systemctl --user restart wechat-remote-upload` 即可。Android 13 壳已实现 `onShowFileChooser`，可直接在平板上选相册/文件。
+> **自适应定位**：桥先用 `server/assets/folder-icon.png` 在微信窗口底部工具栏做模板匹配精确定位「文件夹」按钮（容忍窗口尺寸与工具栏图标数量变化），匹配不到时回退到相对比例坐标；发送按钮与输入框按窗口宽高比例换算，`xwininfo` 取窗口绝对位置，窗口移动也不影响。若微信主题/版本变化导致图标样式改变，可替换 `server/assets/folder-icon.png`，或设 `WECHAT_COORD_MODE=absolute` 用像素坐标并重启服务。Android 13 壳已实现 `onShowFileChooser`，可直接在平板上选相册/文件。
 >
 > **Deepin/UOS 文件对话框**：Xpra 启动微信时通过 `server/wechat-xpra-child.sh` 给微信独立 `dbus-run-session`，使 `dde-file-dialog` 弹在 Xpra 显示内、不干扰宿主桌面，上传桥才能稳定自动选文件。
 >

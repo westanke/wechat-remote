@@ -97,9 +97,8 @@ func findBrowserLinux() string {
 }
 
 // 注册 wechatremote:// 协议，使浏览器点击「一键拉起」即可启动本外壳
-func registerProtocolWindows() {
-	exe, err := os.Executable()
-	if err != nil || !strings.HasSuffix(strings.ToLower(exe), ".exe") {
+func registerProtocolWindows(exe string) {
+	if exe == "" {
 		return
 	}
 	base := `HKCU\Software\Classes\wechatremote`
@@ -137,7 +136,11 @@ Categories=Network;
 
 func main() {
 	if runtime.GOOS == "windows" {
-		registerProtocolWindows()
+		exe := installWindowsShortcut()
+		if exe == "" {
+			exe, _ = os.Executable()
+		}
+		registerProtocolWindows(exe)
 	} else {
 		registerProtocolLinux()
 	}

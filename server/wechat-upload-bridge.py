@@ -163,6 +163,69 @@ def wechat_origin(wx, display):
     return x, y
 
 
+def wechat_size(wx, display):
+    """取微信窗口当前宽高，按相对比例换算工具栏坐标，兼容窗口尺寸变化。"""
+    out = xdo('getwindowgeometry', '--shell', wx, display=display).stdout
+    w = h = 0
+    for line in out.splitlines():
+        if line.startswith('WIDTH='):
+            w = int(line.split('=', 1)[1])
+        elif line.startswith('HEIGHT='):
+            h = int(line.split('=', 1)[1])
+    return (w, h) if w >= 100 and h >= 100 else (844, 726)
+
+
+def resolve_coords(cfg, w, h):
+    """默认按窗口宽高比例定位；WECHAT_COORD_MODE=absolute 时按像素原值使用。"""
+    if cfg['coord_mode'] == 'absolute':
+        return {k: cfg[k] for k in ('input_x', 'input_y', 'file_btn_x', 'file_btn_y',
+                                    'send_x', 'send_y', 'ft_x', 'ft_y')}
+    def px(v, base):
+        return None if v is None else int(round(v * base))
+    return {
+        'input_x': px(cfg['input_x'], w),
+        'input_y': px(cfg['input_y'], h),
+        'file_btn_x': px(cfg['file_btn_x'], w),
+        'file_btn_y': px(cfg['file_btn_y'], h),
+        'send_x': px(cfg['send_x'], w),
+        'send_y': px(cfg['send_y'], h),
+        'ft_x': px(cfg['ft_x'], w),
+        'ft_y': px(cfg['ft_y'], h),
+    }
+
+
+def locate_folder_btn(wx, display, fallback_x, fallback_y):
+    """在微信底部工具栏用文件夹图标模板匹配精确定位，兼容窗口尺寸/工具栏图标变化。"""
+    tpl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            'assets', 'folder-icon.png')
+    if not os.path.isfile(tpl_path):
+        return fallback_x, fallback_y, False
+    try:
+        e = os.environ.copy()
+        e['DISPLAY'] = display
+        r = subprocess.run(['import', '-window', str(wx), 'png:-'], env=e,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=6)
+        if r.returncode != 0 or not r.stdout:
+            return fallback_x, fallback_y, False
+        from PIL import Image, ImageChops, ImageStat
+        im = Image.open(io.BytesIO(r.stdout)).convert('L')
+        tpl = Image.open(tpl_path).convert('L')
+        tw, th = tpl.size
+        w, h = im.size
+        best = None
+        for y in range(max(0, h - 70), max(1, h - th - 4)):
+            for x in range(int(w * 0.32), max(int(w * 0.32) + 1, int(w * 0.62) - tw)):
+                patch = im.crop((x, y, x + tw, y + th))
+                score = sum(ImageStat.Stat(ImageChops.difference(patch, tpl)).mean) / 3
+                if best is None or score < best[0]:
+                    best = (score, x + tw // 2, y + th // 2)
+        if best and best[0] <= 3.0:
+            return best[1], best[2], True
+    except Exception as exc:
+        log.debug('文件夹图标模板匹配跳过：%s', exc)
+    return fallback_x, fallback_y, False
+
+
 def find_file_dialog(display):
     """返回 (dialog_id, corral_id)，兼容 Xpra 的 Xpra-CorralWindow 包装。"""
     tree = sh('xwininfo -root -tree', display)
@@ -218,12 +281,16 @@ def send_click(wx, origin, btn_x, btn_y, display):
     xdo('mousemove', x + btn_x, y + btn_y, 'click', '1', display=display)
 
 
-def send_file(path, wx, origin, cfg, display):
+def send_file(path, wx, origin, coords, display):
     # 可选：先点开「文件传输助手」会话，避免未打开聊天时工具栏按钮不存在
-    if cfg.get('ft_x') is not None and cfg.get('ft_y') is not None:
-        send_click(wx, origin, cfg['ft_x'], cfg['ft_y'], display)
+    if coords.get('ft_x') is not None and coords.get('ft_y') is not None:
+        send_click(wx, origin, coords['ft_x'], coords['ft_y'], display)
         time.sleep(0.4)
-    did = ensure_file_dialog(display, wx, origin, cfg['file_btn_x'], cfg['file_btn_y'])
+    btn_x, btn_y, found = locate_folder_btn(wx, display,
+                                            coords['file_btn_x'], coords['file_btn_y'])
+    if not found:
+        log.warning('未定位到微信工具栏文件夹图标（可能未打开聊天窗口），按默认比例尝试')
+    did = ensure_file_dialog(display, wx, origin, btn_x, btn_y)
     if not did:
         log.warning('未能打开微信文件选择对话框')
         return False
@@ -238,7 +305,7 @@ def send_file(path, wx, origin, cfg, display):
     else:
         paste_into_path_bar(did, os.path.basename(path), display)
     time.sleep(0.6)
-    send_click(wx, origin, cfg['send_x'], cfg['send_y'], display)
+    send_click(wx, origin, coords['send_x'], coords['send_y'], display)
     return True
 
 
@@ -266,14 +333,16 @@ def main():
     poll_ms = int(env('UPLOAD_POLL_MS', '500'))
     keep = env('UPLOAD_KEEP', '0') == '1'
     cfg = {
-        'input_x': int(env('WECHAT_INPUT_X', '500')),
-        'input_y': int(env('WECHAT_INPUT_Y', '700')),
-        'file_btn_x': int(env('WECHAT_FILE_BTN_X', '420')),
-        'file_btn_y': int(env('WECHAT_FILE_BTN_Y', '777')),
-        'send_x': int(env('WECHAT_SEND_BTN_X', '804')),
-        'send_y': int(env('WECHAT_SEND_BTN_Y', '777')),
-        'ft_x': int(env('WECHAT_FILE_TRANSFER_X', '')) if env('WECHAT_FILE_TRANSFER_X', '').strip() else None,
-        'ft_y': int(env('WECHAT_FILE_TRANSFER_Y', '')) if env('WECHAT_FILE_TRANSFER_Y', '').strip() else None,
+        # 相对窗口宽高的比例（按 844x726 微信 Linux 窗口实测：文件夹 380,695 / 发送 795,695 / 输入框 500,635）
+        'coord_mode': (env('WECHAT_COORD_MODE', 'relative') or 'relative').lower(),
+        'input_x': float(env('WECHAT_INPUT_X', '0.646') or '0.646'),
+        'input_y': float(env('WECHAT_INPUT_Y', '0.874') or '0.874'),
+        'file_btn_x': float(env('WECHAT_FILE_BTN_X', '0.493') or '0.493'),
+        'file_btn_y': float(env('WECHAT_FILE_BTN_Y', '0.961') or '0.961'),
+        'send_x': float(env('WECHAT_SEND_BTN_X', '0.945') or '0.945'),
+        'send_y': float(env('WECHAT_SEND_BTN_Y', '0.961') or '0.961'),
+        'ft_x': float(env('WECHAT_FILE_TRANSFER_X', '')) if env('WECHAT_FILE_TRANSFER_X', '').strip() else None,
+        'ft_y': float(env('WECHAT_FILE_TRANSFER_Y', '')) if env('WECHAT_FILE_TRANSFER_Y', '').strip() else None,
     }
     os.makedirs(upload_dir, exist_ok=True)
     os.makedirs(sent_dir, exist_ok=True)
@@ -307,6 +376,7 @@ def main():
                 lock_state['last_log'] = now
             return True
         origin = wechat_origin(wx, display)
+        coords = resolve_coords(cfg, *wechat_size(wx, display))
         for name in sorted(os.listdir(upload_dir)):
             if name.startswith('.'):
                 continue
@@ -335,7 +405,7 @@ def main():
                 continue
             log.info('处理上传：%s (%d B)', name, st.st_size)
             try:
-                ok = send_file(path, wx, origin, cfg, display)
+                ok = send_file(path, wx, origin, coords, display)
             except Exception as e:
                 log.exception('处理 %s 异常', name)
                 ok = False
@@ -372,7 +442,8 @@ def main():
             log.error('微信已被锁定，请先在手机微信解锁')
             return
         origin = wechat_origin(wx, display)
-        ok = send_file(target, wx, origin, cfg, display)
+        coords = resolve_coords(cfg, *wechat_size(wx, display))
+        ok = send_file(target, wx, origin, coords, display)
         log.info('--file %s：%s', target, '成功' if ok else '失败')
         return
     pump_gtk()

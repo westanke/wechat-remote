@@ -29,7 +29,7 @@ build_one() {
   local goos="$1" goarch="$2" out="$3"
   echo "==> $out ($goos/$goarch)"
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" "$GO" build \
-    -trimpath -ldflags "$LDFLAGS" -o "$out" main.go
+    -trimpath -ldflags "$LDFLAGS" -o "$out" .
 }
 
 build_one windows amd64 "$OUT/WeChatRemote-win-x64.exe"
@@ -52,7 +52,11 @@ Description: WeChat remote single-window launcher
  Launch the WeChat remote HTML5 desktop as a standalone native window.
 EOF
   install -m 755 "$bin" "$d/usr/bin/wechat-remote"
-  cp wechat.ico "$d/usr/share/icons/hicolor/256x256/apps/wechat-remote.png" 2>/dev/null || true
+  if command -v convert >/dev/null 2>&1; then
+    convert wechat.ico -resize 256x256 "$d/usr/share/icons/hicolor/256x256/apps/wechat-remote.png"
+  else
+    cp wechat.ico "$d/usr/share/icons/hicolor/256x256/apps/wechat-remote.png" 2>/dev/null || true
+  fi
   cat > "$d/usr/share/applications/wechat-remote.desktop" <<'EOF'
 [Desktop Entry]
 Name=微信远程共享
