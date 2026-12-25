@@ -1,0 +1,109 @@
+#!/bin/bash
+# 安装/升级微信单窗口远程共享服务端（普通用户运行，无需 root，除非系统级安装 Xpra）
+# 用法：bash server/install.sh [--html]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CFG="$HOME/.config/wechat-remote"
+WWW="${WWW_DIR:-$HOME/.local/share/xpra-www}"
+BIND_WSS="${BIND_WSS:-127.0.0.1:10000}"
+PORT="${PORT:-10000}"
+FIRST_ADDR="${BIND_WSS%% *}"
+FIRST_HOST="${FIRST_ADDR%:*}"
+[ -z "$FIRST_HOST" ] && FIRST_HOST="127.0.0.1"
+
+echo "==> 1/6 检查依赖"
+for c in python3 openssl xdotool xwininfo import xprop patch; do
+  command -v "$c" >/dev/null || echo "  [警告] 缺少 $c（部分守护功能可能不可用）"
+done
+if [ ! -x "${XPRA_BIN:-$HOME/.local/bin/xpra}" ]; then
+  echo "  未找到 ${XPRA_BIN:-$HOME/.local/bin/xpra}。"
+  echo "  本项目依赖 Xpra 5.0.9（Python 3.8）+ xpra-html5 5.0.9，请先安装，例如："
+  echo "    python3.8 -m venv /opt/python38 && /opt/python38/bin/pip install 'xpra==5.0.9'"
+  echo "    # 再把 xpra-html5-5.0.9 的 html5 客户端文件放到 $WWW"
+  echo "  详见 README.md「依赖安装」。"
+  exit 1
+fi
+[ -x /usr/bin/wechat ] || echo "  [警告] 未找到 /usr/bin/wechat，请调整 config/wechat-remote.env 中的 WECHAT_BIN"
+
+echo "==> 2/6 准备私有配置（$CFG，不入库）"
+mkdir -p "$CFG" "$WWW/download"
+if [ ! -f "$CFG/password" ]; then
+  printf '%s' "$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9!@#%^&*')" > "$CFG/password"
+  chmod 600 "$CFG/password"
+  echo "  已生成随机访问密码：$CFG/password"
+fi
+if [ ! -f "$CFG/selkies.crt" ] || [ ! -f "$CFG/selkies.key" ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -keyout "$CFG/selkies.key" -out "$CFG/selkies.crt" -subj "/CN=wechat-remote" 2>/dev/null
+  chmod 600 "$CFG/selkies.key"
+  echo "  已生成自签证书"
+fi
+if [ ! -f "$CFG/wechat-remote.env" ]; then
+  sed -e "s|^BIND_WSS=.*|BIND_WSS=\"$BIND_WSS\"|" \
+      -e "s|\$HOME/.config/wechat-remote|$CFG|g" \
+      -e "s|\$HOME/.local/share/xpra-www|$WWW|" \
+      "$ROOT/config/wechat-remote.env.example" > "$CFG/wechat-remote.env"
+  echo "  已写入配置模板：$CFG/wechat-remote.env（按需修改监听地址等）"
+fi
+
+echo "==> 3/6 安装守护脚本与 systemd 用户服务"
+install -m 755 "$ROOT/server/wechat-xpra.sh" "$CFG/wechat-xpra.sh"
+mkdir -p "$HOME/.config/systemd/user"
+sed "s|%h/.config/wechat-remote/wechat-xpra.sh|$CFG/wechat-xpra.sh|" \
+    "$ROOT/config/wechat-remote.service.example" > "$HOME/.config/systemd/user/wechat-remote.service"
+systemctl --user daemon-reload
+systemctl --user enable --now wechat-remote.service
+
+echo "==> 4/6 给 Xpra 与 HTML5 客户端打补丁（幂等）"
+XPRA_PY="$("${XPRA_PYTHON:-/opt/python38/bin}/python3" -c 'import xpra.net.http.http_handler as m; print(m.__file__)' 2>/dev/null || true)"
+if [ -n "$XPRA_PY" ] && grep -q 'Content-Disposition' "$XPRA_PY"; then
+  echo "  http_handler.py 已打补丁"
+else
+  # 定位 Xpra 安装目录（可能为 /opt/python38/lib/python3.8/site-packages/xpra 等）
+  for site in $(python3 -c 'import site; print(" ".join(site.getsitepackages()))' 2>/dev/null) \
+              /opt/python38/lib/python3.8/site-packages; do
+    f="$site/xpra/net/http/http_handler.py"
+    if [ -f "$f" ]; then
+      patch --dry-run -p1 "$f" < "$ROOT/server/patches/http_handler.py.patch" >/dev/null 2>&1 && \
+        patch -p1 "$f" < "$ROOT/server/patches/http_handler.py.patch" && echo "  已补丁 $f"
+      break
+    fi
+  done
+fi
+if [ -f "$WWW/js/Window.js" ]; then
+  if grep -q '_wechat_center' "$WWW/js/Window.js"; then
+    echo "  Window.js 已打补丁"
+  elif patch --dry-run -p1 "$WWW/js/Window.js" < "$ROOT/server/patches/Window.js.patch" >/dev/null 2>&1; then
+    patch -p1 "$WWW/js/Window.js" < "$ROOT/server/patches/Window.js.patch" && echo "  已补丁 Window.js"
+  else
+    echo "  [警告] Window.js 版本与补丁不匹配，请手工对照 server/patches/Window.js.patch"
+  fi
+fi
+
+echo "==> 5/6 安装客户端下载区（如需自定义页面）"
+if [ "${1:-}" = "--html" ]; then
+  python3 - "$ROOT" "$WWW" <<'PY'
+import pathlib, sys
+root, www = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+frag = (root/'server/html/shell-download.fragment.html').read_text()
+for name in ('index.html', 'connect.html'):
+    p = www/name
+    if not p.exists():
+        continue
+    s = p.read_text()
+    if 'wechatremote://open' not in s and '</body>' in s:
+        s = s.replace('</body>', frag + '\n</body>')
+        p.write_text(s)
+        print('  已注入', p)
+PY
+fi
+
+echo "==> 6/6 重启服务"
+systemctl --user restart wechat-remote.service
+sleep 2
+systemctl --user --no-pager status wechat-remote.service | head -12 || true
+PASS="$(cat "$CFG/password")"
+echo ""
+echo "完成！浏览器打开：https://$FIRST_HOST:$PORT/?password=$PASS"
+echo "（密码在 $CFG/password，客户端外壳可到 /download/ 下载或自行构建）"

@@ -1,0 +1,12 @@
+[Unit]
+Description=WeChat single-window remote sharing via Xpra (HTML5)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.config/wechat-remote/wechat-xpra.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

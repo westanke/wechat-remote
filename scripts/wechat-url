@@ -1,0 +1,18 @@
+#!/bin/bash
+# 打印带密码的登录地址（优先 Tailscale/内网地址，可传接口名过滤）
+ENV_FILE="${WECHAT_REMOTE_ENV:-$HOME/.config/wechat-remote/wechat-remote.env}"
+. "$ENV_FILE" 2>/dev/null || true
+CFG_DIR="${CFG_DIR:-$HOME/.config/wechat-remote}"
+BIND_WSS="${BIND_WSS:-127.0.0.1:10000}"
+PASS="$(cat "${PASSWORD_FILE:-$CFG_DIR/password}" 2>/dev/null || true)"
+[ -z "$PASS" ] && { echo "未找到密码文件"; exit 1; }
+ENC="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$PASS")"
+for b in $BIND_WSS; do
+  host="${b%:*}"
+  port="${b##*:}"
+  case "$host" in
+    100.*) [ -n "${1:-}" ] && [ "$1" != "tailscale" ] && continue ;;
+    *) [ -n "${1:-}" ] && [ "$1" != "lan" ] && continue ;;
+  esac
+  echo "https://$host:$port/?password=$ENC"
+done

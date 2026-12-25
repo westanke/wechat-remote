@@ -1,0 +1,71 @@
+--- a/js/Window.js
++++ b/js/Window.js
+@@ -159,6 +159,7 @@
+ 
+     // adapt to screen size if needed (ie: shadow / desktop windows):
+     this.screen_resized();
++    this._wechat_center();
+     // set the CSS geometry
+     this.updateCSSGeometry();
+     // now read all metadata
+@@ -538,14 +539,7 @@
+       jQuery(this.div).addClass("windowinfocus");
+ 
+       // Update window title
+-      if (this.client.session_name) {
+-        jQuery("title").text(client.session_name);
+-      }
+-      else {
+-        jQuery("title").text(
+-          `${location.pathname.replaceAll("/", "")}: ${this.title}`
+-        );
+-      }
++      jQuery("title").text("微信");
+ 
+       // Update the icon
+       if (this.icon !== null) {
+@@ -1078,8 +1072,44 @@
+    * Things ported from original shape
+    */
+ 
++  _wechat_center() {
++    // 单窗口定制：主窗口在视口居中，弹窗按同一偏移跟随
++    if (!this.client || this.client.server_is_desktop || this.client.server_is_shadow || this.tray) return;
++    if (this.override_redirect) {
++      var off = this.client._wechat_offset || [0, 0];
++      this.x += off[0];
++      this.y += off[1];
++    } else if (this.w >= 400 && this.h >= 400) {
++      // 隐藏 Xpra 内层标题栏（微信自带标题栏，外壳标题栏已提供关闭/最小化）
++      if (this.d_header) {
++        jQuery(this.d_header).hide();
++        this.topoffset = 0;
++      }
++      var vp = this.client._get_desktop_size();
++      var tight = (vp[0] - this.w < 40) || (vp[1] - this.h < 40);
++      var cx = tight ? 0 : Math.max(0, Math.round((vp[0] - this.w) / 2));
++      var cy = tight ? 0 : Math.max(0, Math.round((vp[1] - this.h) / 2));
++      this.client._wechat_offset = [cx - this.x, cy - this.y];
++      this.x = cx;
++      this.y = cy;
++    }
++  }
++
+   move_resize(x, y, w, h) {
+     this.debug("geometry", "move_resize(", x, y, w, h, ")");
++    // 单窗口定制：主窗口在浏览器/外壳视口居中，弹窗按同一偏移跟随
++    if (this.client && !this.client.server_is_desktop && !this.client.server_is_shadow && !this.tray) {
++      if (this.override_redirect) {
++        var off = this.client._wechat_offset || [0, 0];
++        x += off[0]; y += off[1];
++      } else if (w >= 400 && h >= 400) {
++        var vp = this.client._get_desktop_size();
++        var cx = Math.max(0, Math.round((vp[0] - w) / 2));
++        var cy = Math.max(0, Math.round((vp[1] - h) / 2));
++        this.client._wechat_offset = [cx - x, cy - y];
++        x = cx; y = cy;
++      }
++    }
+     // only do it if actually changed!
+     if (this.w !== w || this.h !== h || this.x !== x || this.y !== y) {
+       this.w = w;
