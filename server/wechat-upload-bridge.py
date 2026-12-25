@@ -86,6 +86,46 @@ def set_clipboard_text(text):
     return True
 
 
+def find_wechat(display):
+    """找到可见的微信主窗口（排除小弹窗/隐藏窗口）。"""
+    out = xdo('search', '--onlyvisible', '--name', '^微信$', display=display).stdout.strip()
+    for wid in reversed(out.splitlines()):
+        wid = wid.strip()
+        if not wid.isdigit():
+            continue
+        g = xdo('getwindowgeometry', '--shell', wid, display=display).stdout
+        def num(key):
+            for line in g.splitlines():
+                if line.startswith(key + '='):
+                    try:
+                        return int(line.split('=', 1)[1])
+                    except ValueError:
+                        return 0
+            return 0
+        if num('WIDTH') >= 400 and num('HEIGHT') >= 400:
+            return wid
+    return None
+
+
+def wechat_origin(wx, display):
+    """取微信窗口在根窗口中的绝对坐标（兼容 Xpra CorralWindow 偏移）。"""
+    info = sh('xwininfo -id ' + str(wx), display)
+    x = y = 0
+    for line in info.splitlines():
+        line = line.strip()
+        if line.startswith('Absolute upper-left X:'):
+            try:
+                x = int(line.split(':', 1)[1].strip())
+            except ValueError:
+                pass
+        elif line.startswith('Absolute upper-left Y:'):
+            try:
+                y = int(line.split(':', 1)[1].strip())
+            except ValueError:
+                pass
+    return x, y
+
+
 def find_file_dialog(display):
     """返回 (dialog_id, corral_id)，兼容 Xpra 的 Xpra-CorralWindow 包装。"""
     tree = sh('xwininfo -root -tree', display)
@@ -142,6 +182,10 @@ def send_click(wx, origin, btn_x, btn_y, display):
 
 
 def send_file(path, wx, origin, cfg, display):
+    # 可选：先点开「文件传输助手」会话，避免未打开聊天时工具栏按钮不存在
+    if cfg.get('ft_x') is not None and cfg.get('ft_y') is not None:
+        send_click(wx, origin, cfg['ft_x'], cfg['ft_y'], display)
+        time.sleep(0.4)
     did = ensure_file_dialog(display, wx, origin, cfg['file_btn_x'], cfg['file_btn_y'])
     if not did:
         log.warning('未能打开微信文件选择对话框')
@@ -191,6 +235,8 @@ def main():
         'file_btn_y': int(env('WECHAT_FILE_BTN_Y', '777')),
         'send_x': int(env('WECHAT_SEND_BTN_X', '804')),
         'send_y': int(env('WECHAT_SEND_BTN_Y', '777')),
+        'ft_x': int(env('WECHAT_FILE_TRANSFER_X', '')) if env('WECHAT_FILE_TRANSFER_X', '').strip() else None,
+        'ft_y': int(env('WECHAT_FILE_TRANSFER_Y', '')) if env('WECHAT_FILE_TRANSFER_Y', '').strip() else None,
     }
     os.makedirs(upload_dir, exist_ok=True)
     os.makedirs(sent_dir, exist_ok=True)
@@ -220,6 +266,7 @@ def main():
         for name in sorted(os.listdir(upload_dir)):
             if name.startswith('.'):
                 continue
+            ext = os.path.splitext(name)[1].lower()
             if ext in SKIP_EXTS:
                 continue
             path = os.path.join(upload_dir, name)
@@ -231,17 +278,16 @@ def main():
                 continue
             if st.st_mtime < start_ts:
                 continue
-            if seen.get(name) == sig:
-                continue
-            # 文件已写完（mtime 超过 0.5s）直接处理；否则等下一轮确认大小稳定
-            if name in seen and seen[name][0] == st.st_size:
-                pass
-            elif time.time() - st.st_mtime > 0.5:
-                seen[name] = sig
-            else:
+            # 首次见到先记下签名，等下一轮确认文件已写完、大小稳定再发送
+            prev = seen.get(name)
+            if prev is None:
                 seen[name] = sig
                 save_state()
                 log.info('等待文件写完：%s (%d B)', name, st.st_size)
+                continue
+            if prev[0] != st.st_size or time.time() - st.st_mtime < 0.4:
+                seen[name] = sig
+                save_state()
                 continue
             log.info('处理上传：%s (%d B)', name, st.st_size)
             try:

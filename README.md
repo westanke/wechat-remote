@@ -191,7 +191,11 @@ Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslErro
 | `WECHAT_FILE_BTN_X/Y` | 微信工具栏「文件夹」按钮坐标 |
 | `WECHAT_SEND_BTN_X/Y` | 微信「发送」按钮坐标 |
 
-> 坐标按 852×810 微信 Linux 窗口实测（500,700 / 420,777 / 804,777）；桥通过 `xdotool getwindowgeometry` 自动取窗口绝对位置，窗口被移动也不影响。若微信版本或窗口大小不同，按实际位置改 `.env` 后 `systemctl --user restart wechat-remote-upload` 即可。Android 13 壳已实现 `onShowFileChooser`，可直接在平板上选相册/文件。
+> **前提**：先在远程微信窗口里打开目标聊天（如「文件传输助手」），再点「📎 发本机文件/图片」；上传桥只发往当前打开的聊天，不会替你切换会话（避免会话列表实时变动导致误发到群）。`WECHAT_FILE_TRANSFER_X/Y` 是可选的高级项，默认留空。
+>
+> 坐标按 852×830 微信 Linux 窗口实测（输入框 500,700 / 文件夹按钮 420,800 / 发送按钮 804,800）；桥通过 `xdotool getwindowgeometry` 自动取窗口绝对位置，窗口被移动也不影响。若微信版本或窗口大小不同，按实际位置改 `.env` 后 `systemctl --user restart wechat-remote-upload` 即可。Android 13 壳已实现 `onShowFileChooser`，可直接在平板上选相册/文件。
+>
+> **Deepin/UOS 文件对话框**：Xpra 启动微信时通过 `server/wechat-xpra-child.sh` 给微信独立 `dbus-run-session`，使 `dde-file-dialog` 弹在 Xpra 显示内、不干扰宿主桌面，上传桥才能稳定自动选文件。
 >
 > **安全提示**：短时间高频自动点击/粘贴可能触发微信「Linux 微信已被锁定」风控，按提示在手机微信上点「解锁」即可恢复；建议把 `UPLOAD_POLL_MS` 保持默认 500ms 以上，不要并发批量刷消息。
 

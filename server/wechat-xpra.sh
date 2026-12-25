@@ -37,8 +37,9 @@ start_server() {
   for b in $BIND_WSS; do
     args+=(--bind-wss="$b")
   done
+  export XPRA_DISPLAY="$DISP" WECHAT_BIN="$WECHAT"
   "$XPRA" start "$DISP" \
-    --start-child="$WECHAT" \
+    --start-child="$ROOT/server/wechat-xpra-child.sh" \
     "${args[@]}" \
     --wss-auth="file:filename=$PASSWORD_FILE" \
     --ssl-cert="$CERT" \
