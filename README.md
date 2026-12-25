@@ -197,6 +197,8 @@ Android 壳仅对配置中的两个主机放行自签证书（`onReceivedSslErro
 >
 > **Deepin/UOS 文件对话框**：Xpra 启动微信时通过 `server/wechat-xpra-child.sh` 给微信独立 `dbus-run-session`，使 `dde-file-dialog` 弹在 Xpra 显示内、不干扰宿主桌面，上传桥才能稳定自动选文件。
 >
+> **微信锁屏保护**：微信 Linux 可能定时自动锁定（「Linux 微信已被锁定」）。上传桥会检测锁屏遮罩并暂停发送（日志提示「请在手机微信解锁后再继续」），文件留在 `~/Downloads` 不丢失；手机解锁后自动恢复处理。
+>
 > **安全提示**：短时间高频自动点击/粘贴可能触发微信「Linux 微信已被锁定」风控，按提示在手机微信上点「解锁」即可恢复；建议把 `UPLOAD_POLL_MS` 保持默认 500ms 以上，不要并发批量刷消息。
 
 ## 补丁说明

@@ -11,6 +11,7 @@
   - 不新开端口、不新开证书、不接触微信网络流量，完全复用现有 Xpra 通道。
 """
 import argparse
+import io
 import logging
 import os
 import shutil
@@ -105,6 +106,42 @@ def find_wechat(display):
         if num('WIDTH') >= 400 and num('HEIGHT') >= 400:
             return wid
     return None
+
+
+def wechat_is_locked(display, wx):
+    """检测微信 Linux 的「已被锁定」遮罩页（避免锁屏时误点坐标、误报已发送）。
+
+    锁屏页特征：大面积浅灰底 (230,230,232) + 中央绿色「解锁以继续使用」按钮。
+    通过 ImageMagick 直接把窗口截图输出到内存，不落盘，不依赖额外 Python 包。
+    """
+    try:
+        e = os.environ.copy()
+        e['DISPLAY'] = display
+        r = subprocess.run(['import', '-window', str(wx), 'png:-'], env=e,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+        if r.returncode != 0 or not r.stdout:
+            return False
+        from PIL import Image
+        im = Image.open(io.BytesIO(r.stdout)).convert('RGB')
+        w, h = im.size
+        if w < 600 or h < 600:
+            return False
+        pts = [(int(w * 0.5), int(h * 0.36)), (int(w * 0.5), int(h * 0.50)),
+               (int(w * 0.76), int(h * 0.36))]
+        bg_ok = sum(all(abs(c - t) <= 4 for c, t in zip(im.getpixel(p), (230, 230, 232)))
+                    for p in pts) >= 2
+        if not bg_ok:
+            return False
+        green = 0
+        for y in range(int(h * 0.59), int(h * 0.66), 3):
+            for x in range(int(w * 0.39), int(w * 0.61), 3):
+                rr, gg, bb = im.getpixel((x, y))
+                if rr < 60 and gg > 150 and bb < 160:
+                    green += 1
+        return green >= 20
+    except Exception as exc:
+        log.debug('锁屏检测跳过：%s', exc)
+        return False
 
 
 def wechat_origin(wx, display):
@@ -257,10 +294,17 @@ def main():
 
     start_ts = time.time() - 1.0
     log.info('启动：DISPLAY=%s UPLOAD_DIR=%s 坐标=%s', display, upload_dir, cfg)
+    lock_state = {'last_log': 0.0}
 
     def poll():
         wx = find_wechat(display)
         if not wx:
+            return True
+        if wechat_is_locked(display, wx):
+            now = time.time()
+            if now - lock_state['last_log'] > 60:
+                log.warning('微信处于「已被锁定」状态，暂停自动发送；请在手机微信解锁后再继续')
+                lock_state['last_log'] = now
             return True
         origin = wechat_origin(wx, display)
         for name in sorted(os.listdir(upload_dir)):
@@ -323,6 +367,9 @@ def main():
         wx = find_wechat(display)
         if not wx:
             log.error('未找到微信窗口')
+            return
+        if wechat_is_locked(display, wx):
+            log.error('微信已被锁定，请先在手机微信解锁')
             return
         origin = wechat_origin(wx, display)
         ok = send_file(target, wx, origin, cfg, display)
